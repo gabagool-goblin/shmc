@@ -3,7 +3,6 @@ use crate::playback::{MediaKey, MpvCmd};
 use crate::ui::keymap::{self, Act, KeyCtx};
 use std::time::Duration;
 
-/// One parsed `:` command; the buffer never holds the colon.
 #[derive(Debug, PartialEq, Eq)]
 enum Command<'a> {
     Empty,
@@ -259,7 +258,6 @@ impl App {
                 }
                 return;
             }
-            // letters jump even when bound; anything else keeps its binding (`g 2` picks a tab)
             if let Some(c) = id.chars().next().filter(|_| id.chars().count() == 1) {
                 if c.is_alphabetic() {
                     self.jump_to_letter(c);
@@ -567,6 +565,13 @@ impl App {
             MediaKey::Prev => self.exec(Act::PrevTrack),
             MediaKey::Forward => self.exec(Act::SeekFwd),
             MediaKey::Rewind => self.exec(Act::SeekBack),
+            MediaKey::SeekBy(_) | MediaKey::SeekTo(_) if self.stopped => {}
+            MediaKey::SeekBy(ms) => {
+                let _ = self.mpv.tx.send(MpvCmd::SeekRel(ms as f64 / 1000.0));
+            }
+            MediaKey::SeekTo(ms) => {
+                let _ = self.mpv.tx.send(MpvCmd::SeekAbs(ms as f64 / 1000.0));
+            }
         }
     }
 

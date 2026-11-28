@@ -33,6 +33,8 @@ The header shows the playing track's rating: five stars, one star or none, set b
 
 On macOS, the media keys and the Control Center buttons work like shmc's own keys: play/pause like `Space`, next and previous like `>` and `<`, fast-forward and rewind seek 5 seconds, and stop like `:stop`. To leave the media keys alone, add `--input-media-keys=no` to `mpv.extra_args`.
 
+On Linux, shmc shows in the desktop's media controls over MPRIS, and the media keys reach it when the desktop sends them to the playing player. Play, pause, next, previous and stop work like shmc's own keys, and seeking goes to the position asked for. Shuffle, repeat and volume can't be set from there yet.
+
 ## Lists
 
 These keys work in all tab lists and Help, except where noted.

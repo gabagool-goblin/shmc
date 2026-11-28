@@ -54,7 +54,7 @@ Compact layout with the `gruvbox-dark` theme and track details below the cover:
 
 ### Platform support
 - macOS: media keys, Control Center controls and Now Playing with album art.
-- Linux: MPRIS and media keys aren't supported yet.
+- Linux: media keys and the desktop's media controls over MPRIS, with the playing track and its cover.
 
 ## Requirements
 

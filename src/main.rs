@@ -439,6 +439,7 @@ struct Started {
     mpv: playback::MpvHandle,
     cava: Option<playback::cava::CavaControl>,
     reporter: Option<plex::report::Reporter>,
+    mpris: Option<UnboundedSender<playback::mpris::MprisCmd>>,
     picker: Option<ratatui_image::picker::Picker>,
     art_enabled: bool,
     has_client_id: bool,
@@ -511,6 +512,13 @@ async fn start(cfg: config::Config, client_id: Option<String>) -> Result<Started
         })
     });
 
+    let mpris = {
+        let tx = msg_tx.clone();
+        playback::mpris::spawn(move |key| {
+            let _ = tx.send(Msg::MediaKey(key));
+        })
+    };
+
     let plex_tx = spawn_plex_worker(
         client,
         section,
@@ -522,7 +530,6 @@ async fn start(cfg: config::Config, client_id: Option<String>) -> Result<Started
     let _ = plex_tx.send(ui::app::PlexCmd::LoadArtists);
     let _ = plex_tx.send(ui::app::PlexCmd::LoadPlaylists);
 
-    // Started on demand so capturing audio doesn't keep the machine awake.
     let cava = if cfg.cava.enabled && cfg.ui.visualizer_pct > 0 {
         let (control, mut events) = playback::cava::controller(cfg.cava.clone());
         // Frames wait for playback; keep the pane from reading "off".
@@ -555,6 +562,7 @@ async fn start(cfg: config::Config, client_id: Option<String>) -> Result<Started
         mpv,
         cava,
         reporter,
+        mpris,
         picker,
         art_enabled,
         has_client_id,
@@ -574,7 +582,6 @@ fn ui_msg(ev: crossterm::event::Event) -> Option<Msg> {
 }
 
 fn spawn_keyboard_thread(tx: UnboundedSender<Msg>) {
-    // Without input the player cannot be used or quit, so a panic here ends it.
     struct QuitIfPanicking(UnboundedSender<Msg>);
     impl Drop for QuitIfPanicking {
         fn drop(&mut self) {
@@ -673,7 +680,6 @@ enum CavaWanted {
     Stop,
 }
 
-/// Its tap keeps the machine from idle-sleeping, so run it only when visible.
 fn cava_wanted(app: &App) -> CavaWanted {
     if app.stopped {
         CavaWanted::Stop
@@ -707,6 +713,7 @@ fn ui_loop(
     app.allow_writes = cfg.plex.allow_writes;
     app.set_leveling(cfg.mpv.leveling(), cfg.mpv.preamp_db());
     app.reporter = started.reporter.as_ref().map(|r| r.sender());
+    app.mpris.tx = started.mpris.clone();
     let mut queue_file = app.restore_saved_queue(cfg.ui.restore_queue);
     let startup =
         ui::app::reload::Startup { cava: started.cava.is_some(), client_id: started.has_client_id };
@@ -756,6 +763,7 @@ fn ui_loop(
                 }
             }
         }
+        app.sync_now_playing();
 
         let viz_on = app.tab == Tab::Queue && app.ui.visualizer_pct > 0;
         let pos_due = last_draw.elapsed() >= POS_INTERVAL;
@@ -775,6 +783,7 @@ fn ui_loop(
             if redraw.shutdown {
                 break;
             }
+            app.sync_now_playing();
         }
 
         app.art.emitted = false;

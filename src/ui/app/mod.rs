@@ -1,5 +1,5 @@
 use crate::config::{KeyTable, UiConfig};
-use crate::playback::{MpvCmd, MpvEvent, MpvHandle};
+use crate::playback::{MediaKey, MpvCmd, MpvEvent, MpvHandle};
 use crate::plex::{Album, Artist, AudioInfo, SearchHit, Track};
 use crate::ui::keymap::Keymap;
 use crate::ui::playlist_load::PlaylistLoad;
@@ -24,6 +24,7 @@ mod input;
 mod leveling;
 mod list;
 mod list_request;
+mod mpris;
 mod nav;
 mod plex_worker;
 mod queue;
@@ -253,6 +254,7 @@ pub enum Msg {
         title: String,
     },
     Mpv(MpvEvent),
+    MediaKey(MediaKey),
     Cava(Vec<u8>),
     /// cava is alive, even while silent.
     CavaReady,
@@ -498,6 +500,7 @@ pub struct App {
     pub allow_writes: bool,
     /// Where playback reports go; None when `plex.report_playback` is off.
     pub reporter: Option<UnboundedSender<crate::plex::report::Report>>,
+    pub mpris: mpris::Mpris,
     report: Option<report::TrackReport>,
     /// The playlist still arriving after its first page.
     playlist_load: Option<PlaylistLoad>,
@@ -614,6 +617,7 @@ impl App {
             ratings: HashMap::new(),
             allow_writes: false,
             reporter: None,
+            mpris: mpris::Mpris::default(),
             report: None,
             playlist_load: None,
             queue_seq: QueueSeq::default(),

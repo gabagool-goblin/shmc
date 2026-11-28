@@ -44,13 +44,14 @@ jobs:
 
       - name: Install runtime dependencies (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mpv cava
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mpv cava dbus
 
       - name: Check test dependencies are on PATH
         run: |
           command -v mpv
           mpv --version | head -n 1
           command -v cava
+          if [ "$RUNNER_OS" = Linux ]; then command -v dbus-daemon; fi
 
       - name: Installer script sanity
         run: |
