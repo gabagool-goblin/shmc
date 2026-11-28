@@ -284,6 +284,7 @@ impl App {
                 }
             }
             Msg::Mpv(ev) => self.handle_mpv(ev),
+            Msg::MediaKey(key) => self.media_key(key),
             Msg::Cava(frame) => {
                 // cava emits frames before playback starts, so not gated on `stopped`
                 self.cava_frame = frame;
@@ -514,7 +515,7 @@ impl App {
         }
     }
 
-    fn current_thumb_path(&self) -> Option<String> {
+    pub(super) fn current_thumb_path(&self) -> Option<String> {
         self.current_track().and_then(|t| t.thumb.clone()).or_else(|| {
             self.current_track()
                 .and_then(|t| t.parent_rating_key.clone())

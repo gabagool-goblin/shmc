@@ -45,6 +45,8 @@
 - The token goes to Plex as a header, and in a query string only in the
   stream URL mpv fetches. Logs are redacted on write (`src/redact.rs`) and
   again by `shmc log`; mpv's log goes through a redacting FIFO.
+- MPRIS (Linux) shows the cover as a `file://` path in the cache, never a Plex
+  URL, and sets no `xesam:url`.
 - `shmc config --list` and `--check` show the token only as `(set)` or
   `(missing)`. The config screen never writes the redacted value back.
 - The config and its `.bak` are written atomically 0600. The cache dir is 0700
@@ -71,7 +73,7 @@
 | `src/cache.rs` | Private dirs and files |
 | `src/redact.rs` | Token redaction |
 | `src/plex/` | The client (`client.rs`), the XML models (`models.rs`) and sonic analysis (`sonic.rs`) |
-| `src/playback/` | `mpv.rs` drives mpv; `cava.rs` runs the visualizer |
+| `src/playback/` | `mpv.rs` drives mpv; `cava.rs` runs the visualizer; `mpris/` publishes MPRIS on Linux |
 | `src/ui/app/` | State, keys, actions |
 | `src/ui/queue_seq.rs` | Queue request order |
 | `src/ui/playlist_load.rs` | A playlist replace, streamed page by page |

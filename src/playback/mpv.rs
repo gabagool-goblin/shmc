@@ -73,7 +73,7 @@ pub enum MpvCmd {
     },
 }
 
-/// A media key, rebound inside mpv.
+/// A media key: one of mpv's rebound keys, or a desktop media control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaKey {
     Toggle,
@@ -84,6 +84,10 @@ pub enum MediaKey {
     Prev,
     Forward,
     Rewind,
+    /// In ms.
+    SeekBy(i64),
+    /// In ms.
+    SeekTo(u64),
 }
 
 /// mpv key name, message word, key.
