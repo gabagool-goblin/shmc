@@ -10,6 +10,10 @@ All notable changes to shmc are documented here. The format follows
 
 - On Linux, shmc shows in the desktop's media controls over MPRIS: the media keys, play, pause, next, previous, stop and seeking work, and the playing track shows with its cover.
 
+### Fixed
+
+- The visualizer's config folder in the cache is private, and two running players no longer share one config file.
+
 ## 0.4.0 — 2026-11-26
 
 ### Added

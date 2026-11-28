@@ -2,7 +2,9 @@
 
 use crate::config::CavaConfig;
 use anyhow::{Context, Result};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -13,6 +15,51 @@ pub const BARS: usize = 96;
 
 pub struct CavaHandle {
     child: tokio::sync::Mutex<Child>,
+    _files: StartFiles,
+}
+
+/// One start's config and stderr log, named `<pid>-<n>` and removed with it.
+struct StartFiles {
+    conf: PathBuf,
+    err: PathBuf,
+}
+
+impl StartFiles {
+    fn new(dir: &Path) -> Self {
+        static STARTS: AtomicU32 = AtomicU32::new(0);
+        let id = format!("{}-{}", std::process::id(), STARTS.fetch_add(1, Ordering::Relaxed));
+        Self { conf: dir.join(format!("{id}.conf")), err: dir.join(format!("{id}.log")) }
+    }
+}
+
+impl Drop for StartFiles {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.conf);
+        let _ = std::fs::remove_file(&self.err);
+    }
+}
+
+/// Removes what a shmc no longer running left behind.
+fn remove_stale_files(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid = name.to_str().and_then(|n| n.split('-').next()).and_then(|p| p.parse().ok());
+        if !pid.is_some_and(process_alive) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn process_alive(pid: i32) -> bool {
+    // kill(0, 0) would signal this process group.
+    if pid <= 0 {
+        return false;
+    }
+    let sent = unsafe { libc::kill(pid, 0) } == 0;
+    sent || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 impl CavaHandle {
@@ -23,11 +70,9 @@ impl CavaHandle {
 }
 
 pub enum CavaCmd {
-    /// Make sure cava is running.
     Play,
     /// Release the tap after `cava.pause_grace_secs`.
     Pause,
-    /// Release the tap now.
     Stop,
     Shutdown,
     /// Used from the next start; a running cava restarts when they differ.
@@ -64,7 +109,6 @@ impl CavaControl {
     }
 }
 
-/// Owns the cava child. Capturing audio can keep the machine awake.
 pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEvent>) {
     let (cmd_tx, mut cmd_rx) = unbounded_channel::<CavaCmd>();
     let (ev_tx, ev_rx) = unbounded_channel::<CavaEvent>();
@@ -246,7 +290,6 @@ pub fn install_hint() -> &'static str {
     }
 }
 
-/// Resolve a command name against `$PATH`, or check a path, without running it.
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
     let p = Path::new(name);
     if p.components().count() > 1 {
@@ -328,20 +371,20 @@ async fn spawn_with(
 ) -> Result<(CavaHandle, UnboundedReceiver<Vec<u8>>)> {
     let conf_dir =
         crate::cache::try_ensure_cache_dir().context("making the cache dir private")?.join("cava");
-    std::fs::create_dir_all(&conf_dir).context("creating cava config dir")?;
-    let conf_path = conf_dir.join("config");
-    let conf = build_config(cfg, method, source);
-    std::fs::write(&conf_path, conf).context("writing cava config")?;
-    let _ = crate::cache::set_private(&conf_path);
+    crate::cache::ensure_private_dir(&conf_dir).context("making the cava config dir private")?;
+    remove_stale_files(&conf_dir);
+    let files = StartFiles::new(&conf_dir);
+    crate::cache::open_private(&files.conf, false)
+        .and_then(|mut f| f.write_all(build_config(cfg, method, source).as_bytes()))
+        .context("writing cava config")?;
 
     // cava's own stderr is the real reason when it refuses to start.
-    let err_path = conf_dir.join("stderr.log");
     let err_file =
-        crate::cache::open_private(&err_path, false).context("creating cava stderr log")?;
+        crate::cache::open_private(&files.err, false).context("creating cava stderr log")?;
 
     let mut child = Command::new(&cfg.path)
         .arg("-p")
-        .arg(&conf_path)
+        .arg(&files.conf)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::from(err_file))
@@ -354,7 +397,7 @@ async fn spawn_with(
     // A bad source makes cava exit at once; catch that before handing it over.
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
     if let Some(status) = child.try_wait().context("checking cava")? {
-        let detail = stderr_excerpt(&err_path);
+        let detail = stderr_excerpt(&files.err);
         let why = if detail.is_empty() {
             format!("cava exited immediately ({status})")
         } else {
@@ -366,7 +409,7 @@ async fn spawn_with(
     let (tx, rx) = unbounded_channel::<Vec<u8>>();
     tokio::spawn(read_frames(stdout, tx));
 
-    Ok((CavaHandle { child: tokio::sync::Mutex::new(child) }, rx))
+    Ok((CavaHandle { child: tokio::sync::Mutex::new(child), _files: files }, rx))
 }
 
 /// The first non-blank lines of cava's stderr, with the hint some errors add.
@@ -637,12 +680,75 @@ noise_reduction = 77
 
         control.configure(cfg.clone());
         control.configure(CavaConfig { framerate: 50, ..cfg });
-        while next_frame(&mut events).await != b.as_bytes() {}
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while next_frame(&mut events).await != b.as_bytes() {
+            assert!(tokio::time::Instant::now() < deadline, "still the old settings");
+        }
         assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 2);
         control.shutdown();
     }
 
     /// An idle player must not keep capturing audio.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn each_start_keeps_its_own_config() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = format!("while true; do printf '{}'; sleep 0.01; done", "x".repeat(BARS));
+        let cfg = fake_cava(dir.path(), &script);
+        let (first, _rx) = spawn(&cfg).await.expect("first start");
+        let (second, _rx) =
+            spawn(&CavaConfig { framerate: 50, ..cfg }).await.expect("second start");
+
+        let read = |h: &CavaHandle| std::fs::read_to_string(&h._files.conf).expect("its config");
+        assert!(read(&first).contains("framerate = 30"));
+        assert!(read(&second).contains("framerate = 50"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_finished_start_removes_its_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = format!("while true; do printf '{}'; sleep 0.01; done", "x".repeat(BARS));
+        let (handle, _rx) = spawn(&fake_cava(dir.path(), &script)).await.expect("start");
+        let files = [handle._files.conf.clone(), handle._files.err.clone()];
+        assert!(files.iter().all(|f| f.exists()));
+
+        handle.shutdown().await;
+        drop(handle);
+        assert!(!files.iter().any(|f| f.exists()), "{files:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_files_of_running_players_are_kept() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ours = format!("{}-7.conf", std::process::id());
+        for name in [ours.as_str(), "999999999-0.conf", "999999999-0.log", "config", "stderr.log"] {
+            std::fs::write(dir.path().join(name), "").expect("write");
+        }
+        remove_stale_files(dir.path());
+        let left: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("read dir")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, [ours]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_config_dir_is_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let conf_dir = crate::cache::try_ensure_cache_dir().expect("cache dir").join("cava");
+        std::fs::create_dir_all(&conf_dir).expect("create");
+        std::fs::set_permissions(&conf_dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = format!("while true; do printf '{}'; sleep 0.01; done", "x".repeat(BARS));
+        let _started = spawn(&fake_cava(dir.path(), &script)).await.expect("start");
+        let mode = std::fs::metadata(&conf_dir).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn controller_starts_and_stops_cava() {
