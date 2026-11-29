@@ -117,14 +117,16 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
         let mut child: Option<CavaHandle> = None;
         let mut frames: Option<UnboundedReceiver<Vec<u8>>> = None;
         let mut stop_at: Option<tokio::time::Instant> = None;
+        let mut started_with: Option<InputMode> = None;
 
         loop {
             if frames.is_none() {
                 match cmd_rx.recv().await {
                     Some(CavaCmd::Play) => {
                         stop_at = None;
-                        match spawn(&cfg).await {
-                            Ok((c, rx)) => {
+                        match spawn_preferring(&cfg, started_with.as_ref()).await {
+                            Ok((c, rx, mode)) => {
+                                started_with = Some(mode);
                                 child = Some(c);
                                 frames = Some(rx);
                                 let _ = ev_tx.send(CavaEvent::Started);
@@ -158,8 +160,9 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
                         if let Some(c) = child.take() {
                             c.shutdown().await;
                         }
-                        match spawn(&cfg).await {
-                            Ok((c, rx)) => {
+                        match spawn_preferring(&cfg, started_with.as_ref()).await {
+                            Ok((c, rx, mode)) => {
+                                started_with = Some(mode);
                                 child = Some(c);
                                 frames = Some(rx);
                                 let _ = ev_tx.send(CavaEvent::Started);
@@ -300,17 +303,31 @@ pub fn find_on_path(name: &str) -> Option<PathBuf> {
 }
 
 pub async fn spawn(cfg: &CavaConfig) -> Result<(CavaHandle, UnboundedReceiver<Vec<u8>>)> {
+    spawn_preferring(cfg, None).await.map(|(handle, rx, _)| (handle, rx))
+}
+
+type InputMode = (&'static str, String);
+
+/// `preferred` goes first while it is still one of the modes; the mode that started is returned.
+async fn spawn_preferring(
+    cfg: &CavaConfig,
+    preferred: Option<&InputMode>,
+) -> Result<(CavaHandle, UnboundedReceiver<Vec<u8>>, InputMode)> {
     if find_on_path(&cfg.path).is_none() {
         anyhow::bail!("cava not found at {}; install it ({})", cfg.path, install_hint());
     }
 
-    let modes = input_modes(cfg);
+    let mut modes = input_modes(cfg);
+    if let Some(at) = preferred.and_then(|p| modes.iter().position(|m| m == p)) {
+        let mode = modes.remove(at);
+        modes.insert(0, mode);
+    }
     let mut problems = Vec::new();
-    for (method, source) in &modes {
-        match spawn_with(cfg, method, source).await {
-            Ok(pair) => {
+    for (method, source) in modes {
+        match spawn_with(cfg, method, &source).await {
+            Ok((handle, rx)) => {
                 info!(method, source, "cava started");
-                return Ok(pair);
+                return Ok((handle, rx, (method, source)));
             }
             Err(e) => {
                 warn!("cava {method}/{source} failed: {e:#}");
@@ -689,6 +706,45 @@ noise_reduction = 77
     }
 
     /// An idle player must not keep capturing audio.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_restart_tries_the_method_that_worked_first() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tries = dir.path().join("tries");
+        let (method, source) = input_modes(&CavaConfig::default()).remove(0);
+        let refused = format!("method = {method} source = \"{source}\"");
+        let script = format!(
+            "mode=$(grep -E '^(method|source) = ' \"$2\" | head -2 | paste -sd ' ' -)\n\
+             echo \"$mode\" >> '{}'\n\
+             [ \"$mode\" = '{refused}' ] && exit 1\n\
+             while true; do printf '{}'; sleep 0.01; done",
+            tries.display(),
+            "x".repeat(BARS)
+        );
+        let cfg = CavaConfig { source: String::new(), ..fake_cava(dir.path(), &script) };
+        let (control, mut events) = controller(cfg);
+
+        control.play();
+        next_frame(&mut events).await;
+        control.stop();
+        control.play();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match tokio::time::timeout_at(deadline, events.recv()).await {
+                Ok(Some(CavaEvent::Started)) => break,
+                Ok(Some(CavaEvent::Frame(_))) => {}
+                _ => panic!("no restart"),
+            }
+        }
+        control.shutdown();
+
+        let tries = std::fs::read_to_string(&tries).expect("tries");
+        let tries: Vec<&str> = tries.lines().collect();
+        assert_eq!(tries.len(), 3, "{tries:?}");
+        assert_eq!(tries[0], refused);
+        assert_eq!(tries[1], tries[2]);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn each_start_keeps_its_own_config() {

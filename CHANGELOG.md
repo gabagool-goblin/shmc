@@ -13,6 +13,7 @@ All notable changes to shmc are documented here. The format follows
 ### Fixed
 
 - The visualizer's config folder in the cache is private, and two running players no longer share one config file.
+- When cava's first input method doesn't work on a system, the visualizer no longer tries it again on every start, which delayed it and logged a warning each time.
 
 ## 0.4.0 — 2026-11-26
 
