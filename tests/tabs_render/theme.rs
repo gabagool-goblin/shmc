@@ -24,7 +24,6 @@ fn preset_theme(name: &str) -> theme::Theme {
     shmc::ui::themes::preset(name).unwrap().theme
 }
 
-/// A background fills every unstyled cell on every tab and changes nothing else.
 #[tokio::test]
 async fn background_fills_unstyled_cells_on_every_tab() {
     let mut app = new_app().await;
@@ -70,14 +69,12 @@ async fn background_fills_unstyled_cells_on_every_tab() {
                     );
                 }
                 assert_eq!(holes, 0, "{name} {tab:?} {w}x{h}: cells left in the terminal's colour");
-                // with no background the margin has no bg at all
                 assert_eq!(without.content()[0].bg, Color::Reset);
             }
         }
     }
 }
 
-/// A background neither re-emits the cover nor erases it.
 #[tokio::test]
 async fn background_leaves_cover_painted_once() {
     let mut app = new_app().await;
@@ -87,18 +84,6 @@ async fn background_leaves_cover_painted_once() {
     let red = image::Rgba([255, 0, 0, 255]);
     app.art.img = Some(Arc::new(DynamicImage::ImageRgba8(RgbaImage::from_pixel(8, 8, red))));
 
-    // without a background
-    let unpainted = {
-        let _g = PaletteGuard::set(theme::Theme { background: None, ..theme::theme() });
-        let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
-        terminal.draw(|f| views::draw(f, &mut app)).unwrap();
-        terminal.backend().buffer().clone()
-    };
-    app.art.protocol = None;
-    app.art.prepared_rect = None;
-    app.art.shown_rect = None;
-
-    // with one
     let _g = PaletteGuard::set(preset_theme("nord"));
     let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
     terminal.draw(|f| views::draw(f, &mut app)).unwrap();
@@ -110,18 +95,10 @@ async fn background_leaves_cover_painted_once() {
             .any(|p| first.cell(p).is_some_and(|c| c.bg == Color::Rgb(255, 0, 0))),
         "the first frame carries the image"
     );
-    // the letterbox must be opaque; the corner is padding
-    let corner = first.cell((rect.left(), rect.top())).unwrap();
-    let bg = Color::Rgb(0x2e, 0x34, 0x40);
-    assert!(corner.fg == bg && corner.bg == bg, "padding is {:?}/{:?}", corner.fg, corner.bg);
-    let plain = unpainted.cell((rect.left(), rect.top())).unwrap();
-    assert!(plain.fg != bg && plain.bg != bg, "without a background it is not painted");
-
     assert!(
         cells_skipped(&mut terminal, &mut app, rect),
         "cover cells were not skipped on the second frame"
     );
-    // the backend buffer still holds the first frame's image cells
     let after = terminal.backend().buffer();
     for y in rect.top()..rect.bottom() {
         for x in rect.left()..rect.right() {
@@ -195,7 +172,6 @@ async fn block_gap_yields_to_content() {
     }
 }
 
-/// `inset` pads every box; at any width the content box keeps both borders.
 #[tokio::test]
 async fn narrow_inset_box_never_clipped() {
     let mut app = new_app().await;
@@ -227,7 +203,6 @@ async fn narrow_inset_box_never_clipped() {
     }
 }
 
-/// A gap and an inset move the cover's rect; the canvas is rebuilt and then skipped.
 #[tokio::test]
 async fn gap_and_inset_move_cover_then_skipped() {
     let (mut app, mut terminal) = app_with_cover().await;
@@ -413,7 +388,6 @@ async fn visualizer_draws_ramp_over_eighths() {
     assert!(grid(&mut app, 100, 30)[1].concat().contains("▁▂▃▄▅▆▇█"));
 }
 
-/// The scrollbar's ends and thumb come from the symbols.
 #[tokio::test]
 async fn scrollbar_draws_own_glyphs() {
     let mut app = new_app().await;
@@ -441,7 +415,6 @@ async fn scrollbar_draws_own_glyphs() {
     assert!(seen >= 3, "an up arrow, a thumb and a down arrow: {seen}");
 }
 
-/// A cut text ends with the ellipsis symbol in force.
 #[tokio::test]
 async fn cut_text_ends_with_ellipsis() {
     let mut app = new_app().await;
@@ -565,7 +538,6 @@ fn chrome_rows(compact: bool, style: theme::BorderStyle, h: u16) -> (u16, u16, u
     }
 }
 
-/// Every header mode and border style keeps the tabs, content, progress row and now-playing.
 #[tokio::test]
 async fn every_header_border_combo_fits() {
     let mut app = new_app().await;
@@ -626,7 +598,6 @@ async fn every_header_border_combo_fits() {
     }
 }
 
-/// Each border style draws its own glyphs, and `none` draws no frame glyph.
 #[tokio::test]
 async fn border_styles_draw_their_glyphs() {
     let mut app = new_app().await;

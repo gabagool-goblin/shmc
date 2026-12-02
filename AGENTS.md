@@ -128,8 +128,9 @@
 
 - Messages are coalesced and painting is rate-bounded; repaint for cava frames
   only when the visualizer shows.
-- Album art is aspect-fit and centred in pixels on a canvas the size of the
-  art area, never in a centred cell rect. The painted rect (`shown_rect`) is
+- Album art is aspect-fit and centred in pixels in the art area; only the
+  cells the cover touches are sent, the cover at its pixel offset inside them,
+  never centred by whole cells. The painted rect (`shown_rect`) is
   cached and skipped on later frames, never re-sent; it resets on a resize or
   on leaving the Queue, then redraws after `hold_until`. The same `art.thumb`
   is never reloaded.

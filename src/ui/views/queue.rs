@@ -85,7 +85,6 @@ const MIN_ART_COLS: u16 = 6;
 /// Top separator + title + artist + album.
 const ART_META_ROWS: u16 = 4;
 
-/// Rows the metadata footer takes; none when it is off or would leave the cover too small.
 fn art_meta_rows(height: u16, metadata: bool) -> u16 {
     if metadata && height >= ART_META_ROWS + 4 {
         ART_META_ROWS
@@ -94,7 +93,6 @@ fn art_meta_rows(height: u16, metadata: bool) -> u16 {
     }
 }
 
-/// Width in cells of a pixel-square area `height` rows tall.
 fn square_art_width(height: u16, cell: (u16, u16)) -> u16 {
     if height == 0 || cell.0 == 0 || cell.1 == 0 {
         return 0;
@@ -152,10 +150,19 @@ fn draw_art_image(f: &mut Frame, app: &mut App, content: Rect) {
         return;
     }
 
-    // A cover is centred to the pixel on a canvas of the whole area.
     let covered = app.art.img.is_some() && app.picker.is_some();
+    let placement = match (covered, app.art.img.as_ref(), app.picker.as_ref()) {
+        (true, Some(img), Some(picker)) => cover_placement(
+            (img.width(), img.height()),
+            content,
+            picker_cell(picker),
+            app.ui.art_pad_px,
+            app.art_max_px,
+        ),
+        _ => None,
+    };
     let rect = if covered {
-        Some(content)
+        placement.as_ref().map(|p| p.rect)
     } else {
         art_rect(content, app.picker.as_ref().map(picker_cell))
     };
@@ -164,7 +171,6 @@ fn draw_art_image(f: &mut Frame, app: &mut App, content: Rect) {
         return;
     };
 
-    // The terminal already holds this image: skip its cells, never resend the payload.
     if app.art.protocol.is_some()
         && app.art.shown_rect == Some(rect)
         && app.art.prepared_rect == Some(rect)
@@ -180,7 +186,6 @@ fn draw_art_image(f: &mut Frame, app: &mut App, content: Rect) {
         return;
     }
 
-    // Cells were just cleared: the cover waits (the small "No cover" box does not).
     if let Some(until) = app.art.hold_until {
         if covered && Instant::now() < until {
             return;
@@ -188,32 +193,20 @@ fn draw_art_image(f: &mut Frame, app: &mut App, content: Rect) {
         app.art.hold_until = None;
     }
 
-    // ratatui-image pads a resized image at (0, 0), so centre it on a canvas first.
     if app.art.protocol.is_none() || app.art.prepared_rect != Some(rect) {
         let img = app.art.img.clone();
-        if let (Some(picker), Some(img)) = (app.picker.as_ref(), img) {
-            let cell = picker_cell(picker);
-            if let Some(canvas) = centered_art_canvas(
-                img.as_ref(),
-                rect,
-                cell,
-                app.ui.art_pad_px,
-                app.art_max_px,
-                art_padding_fill(),
-            ) {
-                app.art.protocol = Some(picker.new_resize_protocol(canvas));
-                app.art.prepared_rect = Some(rect);
-            } else {
-                app.art.protocol = None;
-                app.art.prepared_rect = None;
+        let canvas = match (app.picker.as_ref(), img, placement.as_ref()) {
+            (Some(picker), Some(img), Some(placement)) => {
+                let canvas =
+                    cover_canvas(img.as_ref(), placement, picker_cell(picker), art_padding_fill());
+                Some(picker.new_resize_protocol(canvas))
             }
-        } else {
-            app.art.protocol = None;
-            app.art.prepared_rect = None;
-        }
+            _ => None,
+        };
+        app.art.prepared_rect = canvas.as_ref().map(|_| rect);
+        app.art.protocol = canvas;
     }
     if let Some(prot) = app.art.protocol.as_mut() {
-        // The canvas is already centred; Scale fills `rect` exactly.
         let widget =
             ratatui_image::StatefulImage::default().resize(ratatui_image::Resize::Scale(None));
         f.render_stateful_widget(widget, rect, prot);
@@ -225,7 +218,6 @@ fn draw_art_image(f: &mut Frame, app: &mut App, content: Rect) {
     }
 }
 
-/// Title, artist and album below the cover.
 fn draw_art_meta(f: &mut Frame, app: &App, area: Rect) -> bool {
     if area.width < 10 || area.height < 3 {
         return false;
@@ -265,8 +257,6 @@ fn draw_art_meta(f: &mut Frame, app: &App, area: Rect) -> bool {
     true
 }
 
-/// The letterbox: transparent without a theme background, else opaque in it.
-/// Some terminals draw transparent pixels over their own background.
 fn art_padding_fill() -> image::Rgba<u8> {
     match theme::theme().background {
         Some(ratatui::style::Color::Rgb(r, g, b)) => image::Rgba([r, g, b, 255]),
@@ -274,22 +264,27 @@ fn art_padding_fill() -> image::Rgba<u8> {
     }
 }
 
-/// The cover fitted and centred on a canvas of `area`, `pad_px` on the limiting axis.
-fn centered_art_canvas(
-    img: &DynamicImage,
+/// Where a cover sits in an art area: the cells it touches and its pixel offset inside them.
+struct CoverPlacement {
+    rect: Rect,
+    offset: (u32, u32),
+    size: (u32, u32),
+}
+
+/// The cover fitted and centred in `area` to the pixel, `pad_px` on the limiting axis.
+fn cover_placement(
+    img_size: (u32, u32),
     area: Rect,
     cell: (u16, u16),
     pad_px: u16,
     max_px: [u32; 2],
-    fill: image::Rgba<u8>,
-) -> Option<DynamicImage> {
-    let cw = area.width as u32 * cell.0 as u32;
-    let ch = area.height as u32 * cell.1 as u32;
+) -> Option<CoverPlacement> {
+    let (cw, ch) = (area.width as u32 * cell.0 as u32, area.height as u32 * cell.1 as u32);
     if cw == 0 || ch == 0 {
         return None;
     }
-    let iw = img.width().max(1) as f64;
-    let ih = img.height().max(1) as f64;
+    let iw = img_size.0.max(1) as f64;
+    let ih = img_size.1.max(1) as f64;
     let pad = (pad_px as u32).min((cw.min(ch) - 1) / 2);
     let (fit_w, fit_h) = (cw - 2 * pad, ch - 2 * pad);
     let mut scale = (fit_w as f64 / iw).min(fit_h as f64 / ih);
@@ -301,13 +296,38 @@ fn centered_art_canvas(
     let w = ((iw * scale).round() as u32).clamp(1, fit_w);
     let h = ((ih * scale).round() as u32).clamp(1, fit_h);
     let (x, y) = ((cw - w) / 2, (ch - h) / 2);
-    let cover = img.resize_exact(w, h, image::imageops::FilterType::Triangle).to_rgba8();
-    let mut canvas = image::RgbaImage::from_pixel(cw, ch, fill);
-    image::imageops::overlay(&mut canvas, &cover, x as i64, y as i64);
-    Some(DynamicImage::ImageRgba8(canvas))
+    let (cell_w, cell_h) = (cell.0 as u32, cell.1 as u32);
+    let (col0, row0) = (x / cell_w, y / cell_h);
+    let (col1, row1) = ((x + w).div_ceil(cell_w), (y + h).div_ceil(cell_h));
+    Some(CoverPlacement {
+        rect: Rect::new(
+            area.x + col0 as u16,
+            area.y + row0 as u16,
+            (col1 - col0) as u16,
+            (row1 - row0) as u16,
+        ),
+        offset: (x - col0 * cell_w, y - row0 * cell_h),
+        size: (w, h),
+    })
 }
 
-/// The whole-cell box closest to a square, with an even leftover so it centres exactly.
+/// The cells of `placement` with the cover at its offset; `Resize::Scale` fills them exactly.
+fn cover_canvas(
+    img: &DynamicImage,
+    placement: &CoverPlacement,
+    cell: (u16, u16),
+    fill: image::Rgba<u8>,
+) -> DynamicImage {
+    let (cw, ch) =
+        (placement.rect.width as u32 * cell.0 as u32, placement.rect.height as u32 * cell.1 as u32);
+    let (w, h) = placement.size;
+    let cover = img.resize_exact(w, h, image::imageops::FilterType::Triangle).to_rgba8();
+    let mut canvas = image::RgbaImage::from_pixel(cw, ch, fill);
+    let (x, y) = placement.offset;
+    image::imageops::overlay(&mut canvas, &cover, x as i64, y as i64);
+    DynamicImage::ImageRgba8(canvas)
+}
+
 pub(super) fn art_rect(content: Rect, cell: Option<(u16, u16)>) -> Option<Rect> {
     let (art_w, art_h) = match cell.filter(|c| c.0 > 0 && c.1 > 0) {
         Some(cell) => square_box(content, cell),
@@ -324,7 +344,6 @@ pub(super) fn art_rect(content: Rect, cell: Option<(u16, u16)>) -> Option<Rect> 
     })
 }
 
-/// The box for unknown cell sizes: 1:2 in cells, as wide as the height allows.
 fn two_to_one_box(content: Rect) -> (u16, u16) {
     let mut art_w = content.width.min(content.height.saturating_mul(2));
     if (content.width - art_w) % 2 == 1 {
@@ -428,14 +447,12 @@ mod tests {
     fn visualizer_share_does_not_starve_queue() {
         assert_eq!(viz_height(50, 28), 14);
         assert_eq!(viz_height(50, 40), 20);
-        // capped so the queue keeps 6 rows
         assert_eq!(viz_height(100, 28), 22);
         assert_eq!(viz_height(80, 10), 4);
         assert_eq!(viz_height(0, 28), 0);
         assert_eq!(viz_height(50, 17), 8);
         assert_eq!(viz_height(50, 14), 8);
         assert_eq!(viz_height(50, 13), 7);
-        // tight: the 3-row floor
         assert_eq!(viz_height(50, 9), 3);
         assert_eq!(viz_height(50, 8), 0);
         assert_eq!(viz_height(50, 6), 0);
@@ -447,6 +464,20 @@ mod tests {
         assert_eq!(square_art_width(30, (10, 20)), 60);
         assert_eq!(square_art_width(30, (10, 10)), 30);
         assert_eq!(square_art_width(0, (10, 20)), 0);
+    }
+
+    fn placed(
+        (iw, ih): (u32, u32),
+        area: Rect,
+        cell: (u16, u16),
+        pad: u16,
+        cap: [u32; 2],
+    ) -> (CoverPlacement, DynamicImage) {
+        let img =
+            DynamicImage::ImageRgb8(image::RgbImage::from_pixel(iw, ih, image::Rgb([9, 9, 9])));
+        let placement = cover_placement((iw, ih), area, cell, pad, cap).expect("placement");
+        let canvas = cover_canvas(&img, &placement, cell, image::Rgba([0, 0, 0, 0]));
+        (placement, canvas)
     }
 
     /// The opaque pixels' gaps to the canvas edge (left, right, top, bottom) and size.
@@ -466,12 +497,11 @@ mod tests {
         ([x0, w - 1 - x1, y0, h - 1 - y1], (x1 - x0 + 1, y1 - y0 + 1))
     }
 
-    /// Opposite gaps within a pixel, padding on the limiting axis, and the cap holds.
     #[test]
     fn cover_centred_in_pixels_at_every_size() {
         let covers = [(300u32, 300u32), (400, 200), (200, 400), (300, 290)];
         for cell in [(8u16, 18u16), (16, 36), (22, 46)] {
-            // both parities of both axes, without a slow sweep
+            // both parities of both axes
             let pads: &[u16] = if cell == (16, 36) { &[1, 3] } else { &[1] };
             for &pad in pads {
                 for width in [20u16, 25, 31, 36, 42, 47, 53, 58, 64, 69] {
@@ -481,27 +511,18 @@ mod tests {
                                 let tag = format!(
                                     "cell {cell:?} pad {pad} pane {width}x{height} cover {iw}x{ih} cap {cap:?}"
                                 );
-                                let area = Rect::new(0, 0, width, height);
-                                let img = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
-                                    iw,
-                                    ih,
-                                    image::Rgb([9, 9, 9]),
-                                ));
-                                let canvas = centered_art_canvas(
-                                    &img,
-                                    area,
-                                    cell,
-                                    pad,
-                                    cap,
-                                    image::Rgba([0, 0, 0, 0]),
-                                )
-                                .expect("canvas");
-                                assert_eq!(
-                                    (canvas.width(), canvas.height()),
-                                    (width as u32 * cell.0 as u32, height as u32 * cell.1 as u32),
-                                    "{tag}"
+                                let area = Rect::new(3, 2, width, height);
+                                let (placement, canvas) = placed((iw, ih), area, cell, pad, cap);
+                                let ([cl, cr, ct, cb], (w, h)) = cover_gaps(&canvas);
+                                let (cw, ch) = (cell.0 as u32, cell.1 as u32);
+                                let (dx, dy) = (
+                                    (placement.rect.x - area.x) as u32,
+                                    (placement.rect.y - area.y) as u32,
                                 );
-                                let ([l, r, t, b], (w, h)) = cover_gaps(&canvas);
+                                let l = dx * cw + cl;
+                                let t = dy * ch + ct;
+                                let r = width as u32 * cw - (dx * cw + canvas.width() - cr);
+                                let b = height as u32 * ch - (dy * ch + canvas.height() - cb);
                                 assert!(l.abs_diff(r) <= 1, "horizontal {l}/{r}: {tag}");
                                 assert!(t.abs_diff(b) <= 1, "vertical {t}/{b}: {tag}");
                                 if cap == [0, 0] {
@@ -524,14 +545,44 @@ mod tests {
     }
 
     #[test]
+    fn cover_canvas_is_only_the_cells_the_cover_touches() {
+        let cell = (19u16, 42u16);
+        for (width, height) in [(66u16, 71u16), (30, 12), (21, 40)] {
+            let area = Rect::new(0, 0, width, height);
+            let (placement, canvas) = placed((300, 300), area, cell, 1, [0, 0]);
+            let rgba = canvas.to_rgba8();
+            let (cw, ch) = (cell.0 as u32, cell.1 as u32);
+            let opaque = |xs: std::ops::Range<u32>, ys: std::ops::Range<u32>| {
+                ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
+                    .any(|(x, y)| rgba.get_pixel(x, y)[3] > 0)
+            };
+            let (w, h) = (canvas.width(), canvas.height());
+            assert!(opaque(0..w, 0..ch), "top cell row is covered: {width}x{height}");
+            assert!(opaque(0..w, h - ch..h), "bottom cell row is covered: {width}x{height}");
+            assert!(opaque(0..cw, 0..h), "left cell column is covered: {width}x{height}");
+            assert!(opaque(w - cw..w, 0..h), "right cell column is covered: {width}x{height}");
+            assert!(
+                h <= placement.size.1 + 2 * ch && w <= placement.size.0 + 2 * cw,
+                "{w}x{h} canvas for a {}x{} cover",
+                placement.size.0,
+                placement.size.1
+            );
+            assert!(
+                placement.rect.right() <= area.right() && placement.rect.bottom() <= area.bottom()
+            );
+        }
+    }
+
+    #[test]
     fn cover_padding_takes_theme_background() {
         let _palette = theme::palette_test_lock();
         let img =
             DynamicImage::ImageRgb8(image::RgbImage::from_pixel(100, 50, image::Rgb([9, 9, 9])));
         let area = Rect::new(0, 0, 10, 10);
-        let canvas =
-            |fill| centered_art_canvas(&img, area, (8, 16), 1, [0, 0], fill).unwrap().to_rgba8();
-        // a wide cover in a tall pane: the top-left pixel is padding
+        let canvas = |fill| {
+            let placement = cover_placement((100, 50), area, (8, 16), 1, [0, 0]).unwrap();
+            cover_canvas(&img, &placement, (8, 16), fill).to_rgba8()
+        };
         assert_eq!(canvas(art_padding_fill()).get_pixel(0, 0).0[3], 0);
         let mut palette = theme::theme();
         palette.background = Some(ratatui::style::Color::Rgb(0xef, 0xf1, 0xf5));
@@ -542,6 +593,6 @@ mod tests {
         assert_eq!(fill.0, [0xef, 0xf1, 0xf5, 255]);
         let with = canvas(fill);
         assert_eq!(with.get_pixel(0, 0).0, [0xef, 0xf1, 0xf5, 255]);
-        assert_eq!(with.get_pixel(40, 80).0, [9, 9, 9, 255], "the cover itself is untouched");
+        assert_eq!(with.get_pixel(40, 32).0, [9, 9, 9, 255], "the cover itself is untouched");
     }
 }
