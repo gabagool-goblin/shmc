@@ -35,7 +35,7 @@ impl App {
                 self.hold_art();
                 // a font zoom or another display changes the cell size
                 let new = self.picker.as_ref().and_then(|old| {
-                    crate::ui::picker_for_cell(old, crate::ui::physical_cell_size())
+                    crate::ui::picker_for_window(old, crate::ui::TtyWindow::measure())
                 });
                 if let Some(picker) = new {
                     self.picker = Some(picker);
@@ -254,7 +254,6 @@ impl App {
                     self.art.protocol = None; // force re-encode for current size
                     self.art.shown_rect = None;
                     self.art.prepared_rect = None;
-                    // A new cover is drawn at once, not after a dwell.
                     self.art.hold_until = None;
                     self.art.file = file;
                     self.attach_cover();
@@ -617,7 +616,6 @@ mod tests {
         }));
     }
 
-    /// A late cover must not leave its path marked in flight.
     #[tokio::test]
     async fn late_cover_can_be_requested_again() {
         let cfg = crate::config::MpvConfig {
