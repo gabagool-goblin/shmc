@@ -134,8 +134,9 @@
   cached and skipped on later frames, never re-sent; it resets on a resize or
   on leaving the Queue, then redraws after `hold_until`. The same `art.thumb`
   is never reloaded.
-- Album-art encoding uses the tty's pixel size (`TIOCGWINSZ`): terminals can
-  report cell size in logical points on Retina.
+- Album-art encoding uses the terminal's reported cell size only when its grid
+  fits the tty's pixel size (`TIOCGWINSZ`), else the tty's: terminals can
+  report logical points on Retina, and the tty's pixels include padding.
 - A queue top pin (`ScrollStore`'s anchor) is sticky until the cursor reaches
   the bottom scrolloff margin; release it with `clear_top`, never by dropping
   `top_lock`.
