@@ -178,15 +178,12 @@ impl App {
             Msg::PlaylistEdited(reply) => self.playlist_edited(reply),
             Msg::PlaylistItemsLoaded { rating_key, tracks } => {
                 if self.playlists.tracks_for.as_deref() == Some(rating_key.as_str()) {
-                    self.playlists.preview_cache.insert(rating_key, tracks.clone());
+                    self.playlists.preview_cache.insert(rating_key.clone(), tracks.clone());
                     self.playlists.tracks.items = tracks;
                     self.drop_visual(ListRef::PlItems);
                     self.refilter(ListRef::PlItems);
-                    self.playlists.tracks.state.select(if self.playlists.tracks.items.is_empty() {
-                        None
-                    } else {
-                        Some(0)
-                    });
+                    let row = self.first_track_row(&rating_key);
+                    self.playlists.tracks.state.select(row);
                     self.announce_preview_cap();
                 }
             }

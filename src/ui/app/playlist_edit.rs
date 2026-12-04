@@ -1,8 +1,9 @@
 //! Editing Plex playlists: the `:add` picker and the replies to changes.
 
 use super::input::has_ctrl_or_alt;
+use super::playlist_remove::Undo;
 use super::{App, ListRef, PlexCmd};
-use crate::plex::playlist_edit::{EditReply, PlaylistEdit};
+use crate::plex::playlist_edit::{AddOutcome, EditReply, PlaylistEdit};
 use crate::plex::{Playlist, Track};
 use crate::ui::filter;
 use crate::ui::filter::ListFilter;
@@ -16,7 +17,9 @@ const BUSY: &str = "a playlist change is still running";
 pub(super) struct PlaylistEditor {
     picker: Option<Picker>,
     question: Option<Question>,
-    busy: bool,
+    pub(super) busy: bool,
+    pub(super) undo: Option<Undo>,
+    kept_row: Option<(String, usize)>,
 }
 
 /// Row 0 of the picker is the new-playlist row; `cursor` counts it.
@@ -49,13 +52,13 @@ pub struct PickerView {
     pub error: Option<String>,
 }
 
-fn now_secs() -> i64 {
+pub(super) fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-fn plural(n: usize) -> &'static str {
+pub(super) fn plural(n: usize) -> &'static str {
     if n == 1 {
         ""
     } else {
@@ -98,7 +101,7 @@ impl App {
         self.highlighted_track().map(|(key, _, _)| vec![key]).unwrap_or_default()
     }
 
-    fn edit_busy(&mut self) -> bool {
+    pub(super) fn edit_busy(&mut self) -> bool {
         let busy = self.playlist_edit.busy || self.saving;
         if busy {
             self.transient_err(BUSY.into());
@@ -237,7 +240,7 @@ impl App {
         self.send_edit(PlaylistEdit::Add { id, name, keys }, "adding…");
     }
 
-    fn send_edit(&mut self, edit: PlaylistEdit, msg: &str) {
+    pub(super) fn send_edit(&mut self, edit: PlaylistEdit, msg: &str) {
         self.playlist_edit.busy = true;
         let _ = self.plex.tx.send(PlexCmd::EditPlaylist(edit));
         self.transient(msg.into());
@@ -336,7 +339,15 @@ impl App {
 
     pub(super) fn playlist_edited(&mut self, reply: EditReply) {
         self.playlist_edit.busy = false;
-        let EditReply::Added { id, name, outcome } = reply else { return };
+        match reply {
+            EditReply::Added { id, name, outcome } => self.added(id, name, outcome),
+            EditReply::Removed { id, name, outcome } => self.removed(id, name, outcome),
+            EditReply::Restored { id, name, outcome } => self.restored(id, name, outcome),
+            _ => {}
+        }
+    }
+
+    fn added(&mut self, id: String, name: String, outcome: AddOutcome) {
         let (added, unique) = (outcome.added, outcome.unique);
         match outcome.error {
             Some(reason) if added == 0 => {
@@ -360,7 +371,7 @@ impl App {
         }
     }
 
-    fn playlist_grew(&mut self, id: &str, added: usize) {
+    pub(super) fn playlist_grew(&mut self, id: &str, added: usize) {
         if let Some(p) = self.playlists.list.items.iter_mut().find(|p| p.rating_key == id) {
             p.item_count = Some(p.item_count.unwrap_or(0) + added as u32);
             p.updated_at = Some(now_secs());
@@ -368,10 +379,19 @@ impl App {
         self.refresh_playlist_preview(id);
     }
 
-    fn refresh_playlist_preview(&mut self, id: &str) {
+    pub(super) fn refresh_playlist_preview(&mut self, id: &str) {
         self.playlists.preview_cache.remove(id);
         if self.playlists.tracks_for.as_deref() == Some(id) {
+            let row = self.playlists.tracks.state.selected().unwrap_or(0);
+            self.playlist_edit.kept_row = Some((id.to_string(), row));
             self.load_playlist_preview(id.to_string());
         }
+    }
+
+    /// Row 0 for a newly opened playlist; the same row after a reload that followed an edit.
+    pub(super) fn first_track_row(&mut self, key: &str) -> Option<usize> {
+        let kept = self.playlist_edit.kept_row.take().filter(|(k, _)| k == key);
+        let visible = self.vis_len(ListRef::PlItems);
+        (visible > 0).then(|| kept.map_or(0, |(_, row)| row.min(visible - 1)))
     }
 }

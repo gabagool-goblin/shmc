@@ -383,6 +383,13 @@ impl App {
         let ctx = self.key_ctx();
         let acts: &[(&Act, &str)] = if l == ListRef::Queue {
             &[(&Act::RemoveFromQueue, "remove")]
+        } else if l == ListRef::PlItems {
+            &[
+                (&Act::AddToQueue, "add"),
+                (&Act::PlayNext, "insert"),
+                (&Act::Activate, "play"),
+                (&Act::RemoveFromQueue, "remove"),
+            ]
         } else {
             &[(&Act::AddToQueue, "add"), (&Act::PlayNext, "insert"), (&Act::Activate, "play")]
         };

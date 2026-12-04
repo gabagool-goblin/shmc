@@ -201,6 +201,10 @@ impl App {
                         self.visual = None;
                         return;
                     }
+                    Some(Act::RemoveFromQueue) => {
+                        self.exec(Act::RemoveFromQueue);
+                        return;
+                    }
                     Some(Act::AddToQueue) => {
                         self.queue_visual_range(QueueAction::Append);
                         return;
@@ -601,6 +605,10 @@ impl App {
     }
 
     fn exec(&mut self, act: Act) {
+        if self.tab == Tab::Playlists && matches!(act, Act::RemoveFromQueue | Act::UndoRemove) {
+            self.playlist_track_act(act);
+            return;
+        }
         if matches!(
             act,
             Act::AddToQueue
