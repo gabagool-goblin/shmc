@@ -26,6 +26,7 @@ mod list;
 mod list_request;
 mod mpris;
 mod nav;
+mod playlist_edit;
 mod plex_worker;
 mod queue;
 mod radio;
@@ -46,6 +47,7 @@ pub use discover::{
 };
 pub use list::FilteredList;
 pub use list_request::{ListKind, ListRequest};
+pub use playlist_edit::{PickerRow, PickerView};
 pub use plex_worker::{spawn_plex_worker, PlexCmd, PlexHandle};
 use queue::PosGuard;
 pub use radio::{ActiveRadio, RadioEnv, RadioOutcome, RadioSeed};
@@ -194,6 +196,7 @@ pub enum Msg {
     Discover(DiscoverMsg),
     PlaylistsLoaded(Vec<crate::plex::Playlist>),
     PlaylistSaved(crate::plex::SaveOutcome),
+    PlaylistEdited(crate::plex::playlist_edit::EditReply),
     PlaylistItemsLoaded {
         rating_key: String,
         tracks: Vec<Track>,
@@ -495,6 +498,7 @@ pub struct App {
     pending_clear: Option<Instant>,
     /// The "rate the track?" question, with the track it named.
     pending_rating: Option<rating::PendingRating>,
+    playlist_edit: playlist_edit::PlaylistEditor,
     /// Ratings known per rating key, from a track's metadata or a confirmed write.
     pub ratings: HashMap<String, Option<u8>>,
     pub allow_writes: bool,
@@ -614,6 +618,7 @@ impl App {
             pending_playlist: None,
             pending_clear: None,
             pending_rating: None,
+            playlist_edit: playlist_edit::PlaylistEditor::default(),
             ratings: HashMap::new(),
             allow_writes: false,
             reporter: None,

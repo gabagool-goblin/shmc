@@ -17,6 +17,8 @@ enum Command<'a> {
     Clear,
     Save(&'a str),
     BadSave,
+    /// Empty opens the picker.
+    Add(&'a str),
     Shuffle,
     Repeat,
     Single,
@@ -38,6 +40,11 @@ fn parse_command(raw: &str) -> Command<'_> {
         if rest.is_empty() || rest.starts_with(char::is_whitespace) {
             let name = rest.trim();
             return if name.is_empty() { Command::BadSave } else { Command::Save(name) };
+        }
+    }
+    if let Some(rest) = raw.strip_prefix("add") {
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            return Command::Add(rest.trim());
         }
     }
     let parts: Vec<&str> = raw.split_whitespace().collect();
@@ -75,7 +82,7 @@ fn parse_command(raw: &str) -> Command<'_> {
 }
 
 /// Ctrl-/Alt-letters are shortcuts, never text for an input box.
-fn has_ctrl_or_alt(key: &crossterm::event::KeyEvent) -> bool {
+pub(super) fn has_ctrl_or_alt(key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyModifiers;
     key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
 }
@@ -92,20 +99,21 @@ impl App {
 
         // a held `D` must not answer its own "clear the queue?"
         if key.kind == KeyEventKind::Repeat
-            && (self.pending_clear.is_some() || self.has_pending_rating())
+            && (self.pending_clear.is_some()
+                || self.has_pending_rating()
+                || self.has_playlist_question())
         {
             return;
         }
 
         self.dismiss_status();
 
-        // Ctrl-C quits from anywhere, even mid-input
         if keymap::key_id(&key) == "C-c" {
             self.exec(Act::Quit);
             return;
         }
 
-        if self.answer_rating(key.code) {
+        if self.answer_rating(key.code) || self.answer_playlist_question(key.code) {
             return;
         }
 
@@ -145,7 +153,6 @@ impl App {
             let clear_key = self.keymap.is_context_key(KeyCtx::Queue, &id)
                 && self.keymap.lookup(KeyCtx::Queue, &id) == Some(&Act::ClearQueue);
             match key.code {
-                // `y` as for the playlist question, or the clear key again
                 crossterm::event::KeyCode::Char('y' | 'Y') => {
                     self.supersede_queue();
                     self.clear_queue();
@@ -159,6 +166,9 @@ impl App {
             return;
         }
 
+        if self.picker_key(key) {
+            return;
+        }
         if self.tab == Tab::Search && self.search.focused {
             self.input_search(key);
             return;
@@ -382,6 +392,9 @@ impl App {
 
     /// A dropped string containing `/` must not start a filter or a search.
     pub(super) fn handle_paste(&mut self, text: String) {
+        if self.picker_paste(&text) {
+            return;
+        }
         if self.filter_typing().is_some() {
             self.filter_push(&text);
         } else if self.tab == Tab::Search && self.search.focused {
@@ -490,6 +503,7 @@ impl App {
             Command::Clear => self.ask_clear_queue(),
             Command::Save(name) => self.save_queue_as_playlist(name),
             Command::BadSave => self.transient_err("usage: :save <name>".into()),
+            Command::Add(name) => self.add_command(name),
             Command::Shuffle => self.exec(Act::ToggleShuffle),
             Command::Repeat => self.exec(Act::ToggleRepeat),
             Command::Single => self.exec(Act::ToggleSingle),
@@ -793,6 +807,9 @@ mod tests {
         assert_eq!(parse_command("save  Road   trip "), Command::Save("Road   trip"));
         assert_eq!(parse_command(":save"), Command::BadSave);
         assert_eq!(parse_command("saves"), Command::Unknown("saves"));
+        assert_eq!(parse_command("add"), Command::Add(""));
+        assert_eq!(parse_command(":add  Road   trip "), Command::Add("Road   trip"));
+        assert_eq!(parse_command("added"), Command::Unknown("added"));
         assert_eq!(parse_command("clear"), Command::Clear);
         assert_eq!(parse_command("shuffle"), Command::Shuffle);
         assert_eq!(parse_command("random"), Command::Unknown("random"));

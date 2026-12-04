@@ -27,6 +27,7 @@ mod header;
 mod keys;
 mod layout;
 mod leveling;
+mod playlist_edit;
 mod queue;
 mod queue_requests;
 mod queue_scroll;

@@ -335,6 +335,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     (":refresh", "reload Discover's shelves"),
     (":clear", "clear the queue"),
     (":save NAME", "save the queue as a new Plex playlist"),
+    (":add [NAME]", "add to a playlist: pick one, or NAME"),
 ];
 
 /// `[keys.<section>]` entries grouped by the section they apply to.

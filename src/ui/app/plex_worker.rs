@@ -2,6 +2,7 @@ use super::adventure::{self, Stop};
 use super::discover::{self, DiscoverCmd};
 use super::radio::{self, RadioEnv, RadioSeed};
 use super::similar::{SimilarKind, SimilarOutcome};
+use crate::plex::playlist_edit::PlaylistEdit;
 use crate::plex::sonic::Features;
 use crate::plex::PlexClient;
 use crate::ui::playlist_load::PlaylistRequest;
@@ -23,6 +24,8 @@ pub enum PlexCmd {
         name: String,
         keys: Vec<String>,
     },
+    /// Replies once with `Msg::PlaylistEdited`.
+    EditPlaylist(PlaylistEdit),
     LoadPlaylistPreview {
         key: String,
         size: usize,
@@ -186,6 +189,9 @@ pub fn spawn_plex_worker(
                     PlexCmd::SavePlaylist { name, keys } => {
                         let outcome = client.save_playlist(&name, &keys).await;
                         let _ = tx.send(Msg::PlaylistSaved(outcome));
+                    }
+                    PlexCmd::EditPlaylist(edit) => {
+                        let _ = tx.send(Msg::PlaylistEdited(edit.run(&client).await));
                     }
                     PlexCmd::LoadPlaylistPreview { key, size } => {
                         match client.playlist_items_page(&key, 0, size).await {

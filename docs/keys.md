@@ -156,8 +156,12 @@ Press `:` to open the command line.
 | `:refresh` | Reload Discover's shelves |
 | `:clear` | Clear queue |
 | `:save NAME` | Save queue as a new Plex playlist |
+| `:add` | Pick a playlist to add the highlighted track, or the `v` range, to |
+| `:add NAME` | Add to the playlist named NAME |
 
 `:save` saves the entire queue in its current order, even when filtered. It only creates playlists; existing playlists are never overwritten or deleted. Duplicate names are rejected. Plex playlists store each track once, so repeated tracks are omitted.
+
+`:add` adds the highlighted track, or the `v` range, to a playlist. Without a name it opens a picker: type to filter, `Enter` adds and `Esc` cancels. Its first row creates a new playlist, named by what you typed or by a name it asks for. With a name, `:add` takes an exact match in any case and offers to create the playlist if there is none. Tracks the playlist already has are skipped, and smart playlists can't be added to. Editing a playlist never changes the queue and doesn't need `plex.allow_writes`.
 
 ## Changing keys
 
