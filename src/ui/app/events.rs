@@ -175,6 +175,7 @@ impl App {
                     let _ = self.plex.tx.send(PlexCmd::LoadPlaylists);
                 }
             }
+            Msg::PlaylistEdited(reply) => self.playlist_edited(reply),
             Msg::PlaylistItemsLoaded { rating_key, tracks } => {
                 if self.playlists.tracks_for.as_deref() == Some(rating_key.as_str()) {
                     self.playlists.preview_cache.insert(rating_key, tracks.clone());

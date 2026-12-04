@@ -2,6 +2,7 @@
 
 mod bottom;
 mod header;
+mod playlist_picker;
 mod queue;
 mod tables;
 mod tabs;
@@ -95,8 +96,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         draw_rule(f, *rule);
     }
 
+    let mut pane = Some(inset_h(block_for(style, None).inner(content)));
     let meta_shown = match app.tab {
-        Tab::Queue => draw_queue_tab(f, app, content),
+        Tab::Queue => {
+            let (meta_shown, beside_art) = draw_queue_tab(f, app, content);
+            pane = beside_art;
+            meta_shown
+        }
         Tab::Discover => {
             draw_discover_tab(f, app, content);
             false
@@ -138,6 +144,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         }
     }
     draw_bottom(f, app, progress, show_np && style.boxed());
+    if let Some(pane) = pane {
+        playlist_picker::draw_playlist_picker(f, app, pane);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]

@@ -16,11 +16,11 @@ use ratatui::widgets::{Borders, Paragraph, Table, TableState};
 use ratatui::Frame;
 use std::time::Instant;
 
-/// True when the cover's metadata was drawn.
-pub(super) fn draw_queue_tab(f: &mut Frame, app: &mut App, area: Rect) -> bool {
+/// Whether the cover's metadata was drawn, and the area beside the cover.
+pub(super) fn draw_queue_tab(f: &mut Frame, app: &mut App, area: Rect) -> (bool, Option<Rect>) {
     let inner = draw_block(f, area);
     if inner.width < 10 || inner.height < 5 {
-        return false;
+        return (false, None);
     }
     // Pixel-square art, capped at `art_pct` so the queue keeps its columns.
     let (art_area, queue_area) = if !app.art_enabled {
@@ -70,7 +70,7 @@ pub(super) fn draw_queue_tab(f: &mut Frame, app: &mut App, area: Rect) -> bool {
     if viz_h > 0 {
         draw_visualizer(f, app, rows[1]);
     }
-    meta_shown
+    (meta_shown, Some(queue_area))
 }
 
 /// The visualizer is never shorter than this, space permitting.

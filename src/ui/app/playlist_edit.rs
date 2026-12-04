@@ -1,0 +1,377 @@
+//! Editing Plex playlists: the `:add` picker and the replies to changes.
+
+use super::input::has_ctrl_or_alt;
+use super::{App, ListRef, PlexCmd};
+use crate::plex::playlist_edit::{EditReply, PlaylistEdit};
+use crate::plex::{Playlist, Track};
+use crate::ui::filter;
+use crate::ui::filter::ListFilter;
+use crate::ui::theme;
+use crossterm::event::{KeyCode, KeyEvent};
+use std::time::{Duration, Instant};
+
+const BUSY: &str = "a playlist change is still running";
+
+#[derive(Default)]
+pub(super) struct PlaylistEditor {
+    picker: Option<Picker>,
+    question: Option<Question>,
+    busy: bool,
+}
+
+/// Row 0 of the picker is the new-playlist row; `cursor` counts it.
+struct Picker {
+    keys: Vec<String>,
+    text: String,
+    cursor: usize,
+    naming: bool,
+}
+
+struct Question {
+    name: String,
+    keys: Vec<String>,
+    armed_at: Instant,
+}
+
+pub struct PickerRow {
+    pub label: String,
+    pub count: Option<u32>,
+}
+
+pub struct PickerView {
+    pub tracks: usize,
+    pub text: String,
+    pub naming: bool,
+    pub rows: Vec<PickerRow>,
+    pub cursor: usize,
+    pub shown: usize,
+    pub total: usize,
+    pub error: Option<String>,
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
+impl App {
+    fn track_rows(&self, l: ListRef) -> Option<(&[Track], Option<&ListFilter>)> {
+        match l {
+            ListRef::Queue => Some((&self.queue.items, Some(&self.queue.filter))),
+            ListRef::BTracks => {
+                Some((&self.browser.tracks.items, Some(&self.browser.tracks.filter)))
+            }
+            ListRef::PlItems => {
+                Some((&self.playlists.tracks.items, Some(&self.playlists.tracks.filter)))
+            }
+            ListRef::SearchDetail => self.search.detail.as_ref().map(|d| (&d.tracks[..], None)),
+            ListRef::DTracks => Some((self.discover.tracks(), None)),
+            _ => None,
+        }
+    }
+
+    fn tracks_to_add(&mut self) -> Vec<String> {
+        let range = self.visual_range();
+        let list = self.active_list();
+        let ranged = range.and_then(|(lo, hi)| {
+            let (items, filter) = self.track_rows(list)?;
+            Some(
+                (lo..=hi)
+                    .filter_map(|fi| items.get(filter.map_or(fi, |f| f.real(fi, items.len()))))
+                    .map(|t| t.rating_key.clone())
+                    .collect::<Vec<_>>(),
+            )
+        });
+        if let Some(keys) = ranged {
+            self.visual = None;
+            return keys;
+        }
+        self.highlighted_track().map(|(key, _, _)| vec![key]).unwrap_or_default()
+    }
+
+    fn edit_busy(&mut self) -> bool {
+        let busy = self.playlist_edit.busy || self.saving;
+        if busy {
+            self.transient_err(BUSY.into());
+        }
+        busy
+    }
+
+    fn picker_matches(&self, text: &str) -> (Vec<&Playlist>, usize) {
+        let mut all: Vec<&Playlist> =
+            self.playlists.list.items.iter().filter(|p| !p.smart).collect();
+        let total = all.len();
+        all.retain(|p| filter::matches(&p.title, text));
+        all.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        });
+        (all, total)
+    }
+
+    pub fn playlist_picker(&self) -> Option<PickerView> {
+        let p = self.playlist_edit.picker.as_ref()?;
+        let (matches, total) = self.picker_matches(&p.text);
+        let label = if p.text.trim().is_empty() {
+            format!("+ New playlist{}", theme::ellipsis())
+        } else {
+            format!("+ New playlist \"{}\"", p.text.trim())
+        };
+        let mut rows = vec![PickerRow { label, count: None }];
+        rows.extend(
+            matches.iter().map(|m| PickerRow { label: m.title.clone(), count: m.item_count }),
+        );
+        Some(PickerView {
+            tracks: p.keys.len(),
+            text: p.text.clone(),
+            naming: p.naming,
+            cursor: p.cursor.min(rows.len() - 1),
+            shown: matches.len(),
+            rows,
+            total,
+            error: (self.status_error && !self.status.is_empty()).then(|| self.status.clone()),
+        })
+    }
+
+    pub(super) fn has_playlist_question(&self) -> bool {
+        self.playlist_edit.question.is_some()
+    }
+
+    pub(super) fn add_command(&mut self, name: &str) {
+        let keys = self.tracks_to_add();
+        if keys.is_empty() {
+            self.transient_err("no track to add".into());
+            return;
+        }
+        if self.edit_busy() {
+            return;
+        }
+        if name.is_empty() {
+            self.open_picker(keys);
+        } else {
+            self.add_by_name(name, keys);
+        }
+    }
+
+    fn open_picker(&mut self, keys: Vec<String>) {
+        if self.playlists.list.items.is_empty() {
+            let _ = self.plex.tx.send(PlexCmd::LoadPlaylists);
+        }
+        self.pending_playlist = None;
+        self.pending_clear = None;
+        let first = self.first_row("");
+        self.playlist_edit.picker =
+            Some(Picker { keys, text: String::new(), cursor: first, naming: false });
+    }
+
+    /// The first playlist row, or the new-playlist row when nothing matches.
+    fn first_row(&self, text: &str) -> usize {
+        usize::from(!self.picker_matches(text).0.is_empty())
+    }
+
+    fn add_by_name(&mut self, name: &str, keys: Vec<String>) {
+        let wanted = name.to_lowercase();
+        let found: Vec<&Playlist> =
+            self.playlists.list.items.iter().filter(|p| p.title.to_lowercase() == wanted).collect();
+        match found.as_slice() {
+            [] => self.ask_create(name.to_string(), keys),
+            [p] if p.smart => {
+                self.transient_err(format!(
+                    "\"{}\" is a smart playlist; its tracks can't be changed",
+                    p.title
+                ));
+            }
+            [p] => {
+                let (id, title) = (p.rating_key.clone(), p.title.clone());
+                self.send_add(id, title, keys);
+            }
+            many => self.transient_err(format!(
+                "{} playlists are named \"{name}\"; :add without a name picks one",
+                many.len()
+            )),
+        }
+    }
+
+    fn ask_create(&mut self, name: String, keys: Vec<String>) {
+        self.pending_playlist = None;
+        self.pending_clear = None;
+        let question =
+            format!("no playlist named \"{name}\": y creates it · any other key cancels");
+        self.playlist_edit.question = Some(Question { name, keys, armed_at: Instant::now() });
+        self.transient_secs(question, self.confirm_timeout_secs, false);
+    }
+
+    /// `y` answers, anything else cancels; a lapsed question lets the key through.
+    pub(super) fn answer_playlist_question(&mut self, key: KeyCode) -> bool {
+        let Some(q) = self.playlist_edit.question.take() else { return false };
+        if q.armed_at.elapsed() >= Duration::from_secs(self.confirm_timeout_secs) {
+            return false;
+        }
+        match key {
+            KeyCode::Char('y' | 'Y') => self.create_playlist(q.name, q.keys),
+            _ => self.transient("cancelled".into()),
+        }
+        true
+    }
+
+    fn create_playlist(&mut self, name: String, keys: Vec<String>) {
+        if self.edit_busy() {
+            return;
+        }
+        self.saving = true;
+        let _ = self.plex.tx.send(PlexCmd::SavePlaylist { name, keys });
+        self.transient("creating playlist…".into());
+    }
+
+    fn send_add(&mut self, id: String, name: String, keys: Vec<String>) {
+        self.send_edit(PlaylistEdit::Add { id, name, keys }, "adding…");
+    }
+
+    fn send_edit(&mut self, edit: PlaylistEdit, msg: &str) {
+        self.playlist_edit.busy = true;
+        let _ = self.plex.tx.send(PlexCmd::EditPlaylist(edit));
+        self.transient(msg.into());
+    }
+
+    /// True while the picker is open, which takes every key.
+    pub(super) fn picker_key(&mut self, key: KeyEvent) -> bool {
+        let Some(p) = self.playlist_edit.picker.as_ref() else { return false };
+        let rows = 1 + self.picker_matches(&p.text).0.len();
+        let naming = p.naming;
+        match key.code {
+            KeyCode::Esc if naming => {
+                self.picker_mut(|p| {
+                    p.naming = false;
+                    p.text.clear();
+                });
+                self.picker_reset_cursor();
+            }
+            KeyCode::Esc => self.playlist_edit.picker = None,
+            KeyCode::Enter => self.picker_enter(),
+            KeyCode::Backspace => {
+                self.picker_mut(|p| {
+                    p.text.pop();
+                });
+                self.picker_reset_cursor();
+            }
+            KeyCode::Char(c) if !has_ctrl_or_alt(&key) => {
+                self.picker_mut(|p| p.text.push(c));
+                self.picker_reset_cursor();
+            }
+            KeyCode::Up if !naming => self.picker_mut(|p| p.cursor = p.cursor.saturating_sub(1)),
+            KeyCode::Down if !naming => {
+                self.picker_mut(|p| p.cursor = (p.cursor + 1).min(rows - 1));
+            }
+            KeyCode::PageUp if !naming => {
+                self.picker_mut(|p| p.cursor = p.cursor.saturating_sub(5));
+            }
+            KeyCode::PageDown if !naming => {
+                self.picker_mut(|p| p.cursor = (p.cursor + 5).min(rows - 1));
+            }
+            _ => {}
+        }
+        true
+    }
+
+    pub(super) fn picker_paste(&mut self, text: &str) -> bool {
+        if self.playlist_edit.picker.is_none() {
+            return false;
+        }
+        let one_line: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.picker_mut(|p| p.text.push_str(&one_line));
+        self.picker_reset_cursor();
+        true
+    }
+
+    fn picker_mut(&mut self, f: impl FnOnce(&mut Picker)) {
+        if let Some(p) = self.playlist_edit.picker.as_mut() {
+            f(p);
+        }
+    }
+
+    fn picker_reset_cursor(&mut self) {
+        let text = self.playlist_edit.picker.as_ref().map(|p| p.text.clone()).unwrap_or_default();
+        let first = self.first_row(&text);
+        self.picker_mut(|p| p.cursor = first);
+    }
+
+    fn picker_enter(&mut self) {
+        let Some(p) = self.playlist_edit.picker.as_ref() else { return };
+        let (naming, cursor, text) = (p.naming, p.cursor, p.text.clone());
+        let name = text.trim().to_string();
+        if naming || cursor == 0 {
+            if !name.is_empty() {
+                self.picker_finish(|app, keys| app.create_playlist(name, keys));
+            } else if naming {
+                self.transient_err("type a name".into());
+            } else {
+                self.picker_mut(|p| p.naming = true);
+            }
+            return;
+        }
+        let (matches, _) = self.picker_matches(&text);
+        let Some(m) = matches.get(cursor - 1) else { return };
+        let (id, title) = (m.rating_key.clone(), m.title.clone());
+        self.picker_finish(|app, keys| app.send_add(id, title, keys));
+    }
+
+    fn picker_finish(&mut self, act: impl FnOnce(&mut App, Vec<String>)) {
+        if self.edit_busy() {
+            return;
+        }
+        if let Some(p) = self.playlist_edit.picker.take() {
+            act(self, p.keys);
+        }
+    }
+
+    pub(super) fn playlist_edited(&mut self, reply: EditReply) {
+        self.playlist_edit.busy = false;
+        let EditReply::Added { id, name, outcome } = reply else { return };
+        let (added, unique) = (outcome.added, outcome.unique);
+        match outcome.error {
+            Some(reason) if added == 0 => {
+                self.transient_err(format!("could not add to \"{name}\": {reason}"));
+            }
+            Some(reason) => self
+                .transient_err(format!("added {added} of {unique} tracks to \"{name}\": {reason}")),
+            None if added == 0 => {
+                let these = if unique == 1 { "this track" } else { "these tracks" };
+                self.transient(format!("\"{name}\" already has {these}"));
+            }
+            None if added < unique => self.transient(format!(
+                "added {added} track{} to \"{name}\"; {} already there",
+                plural(added),
+                unique - added
+            )),
+            None => self.transient(format!("added {added} track{} to \"{name}\"", plural(added))),
+        }
+        if added > 0 {
+            self.playlist_grew(&id, added);
+        }
+    }
+
+    fn playlist_grew(&mut self, id: &str, added: usize) {
+        if let Some(p) = self.playlists.list.items.iter_mut().find(|p| p.rating_key == id) {
+            p.item_count = Some(p.item_count.unwrap_or(0) + added as u32);
+            p.updated_at = Some(now_secs());
+        }
+        self.refresh_playlist_preview(id);
+    }
+
+    fn refresh_playlist_preview(&mut self, id: &str) {
+        self.playlists.preview_cache.remove(id);
+        if self.playlists.tracks_for.as_deref() == Some(id) {
+            self.load_playlist_preview(id.to_string());
+        }
+    }
+}

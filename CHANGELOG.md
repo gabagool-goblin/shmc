@@ -9,6 +9,7 @@ All notable changes to shmc are documented here. The format follows
 ### Added
 
 - On Linux, shmc shows in the desktop's media controls over MPRIS: the media keys, play, pause, next, previous, stop and seeking work, and the playing track shows with its cover.
+- `:add` adds the highlighted track, or the `v` range, to a playlist through a picker or by name.
 
 ### Fixed
 

@@ -67,6 +67,11 @@ pub(super) fn draw_bottom(f: &mut Frame, app: &mut App, area: Rect, titled: bool
         return;
     }
 
+    if let Some(view) = app.playlist_picker() {
+        super::playlist_picker::draw_picker_bar(f, &view, inner);
+        return;
+    }
+
     if app.command.typing {
         f.render_widget(
             Paragraph::new(Line::from(vec![
@@ -181,7 +186,7 @@ fn adventure_line(app: &App, width: u16) -> Option<String> {
 }
 
 /// The end of `text` that fits beside `reserved` cells, so the typing stays visible.
-fn tail_fit(text: &str, width: u16, reserved: u16) -> String {
+pub(super) fn tail_fit(text: &str, width: u16, reserved: u16) -> String {
     let room = width.saturating_sub(reserved) as usize;
     let mut used = 0;
     let mut start = text.len();
