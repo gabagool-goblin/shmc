@@ -14,7 +14,7 @@ pub struct PlaylistPage {
 const LIST_PAGE_SIZE: usize = 500;
 
 /// Tracks per create/append request; the `uri` has to stay a sane length.
-const SAVE_CHUNK: usize = 100;
+pub(super) const SAVE_CHUNK: usize = 100;
 
 /// Keys per `/library/metadata/<k1>,<k2>,…` request, for the same reason.
 const MULTI_KEY_BATCH: usize = 300;
@@ -197,7 +197,7 @@ struct Id {
     version: Option<String>,
 }
 
-fn playlist_reply(c: MediaContainer) -> Result<(String, Option<usize>)> {
+pub(super) fn playlist_reply(c: MediaContainer) -> Result<(String, Option<usize>)> {
     let p = c.playlists.into_iter().next().context("Plex's reply has no playlist")?;
     let id = p.rating_key.context("Plex's playlist has no id")?;
     Ok((id, p.leaf_count.map(|n| n as usize)))
@@ -226,7 +226,7 @@ pub struct PlexClient {
 
 /// A 404 from a read, so a caller can tell a missing item from a failure.
 #[derive(Debug)]
-pub(crate) struct NotFound(String);
+pub(crate) struct NotFound(pub(super) String);
 
 impl std::fmt::Display for NotFound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -337,7 +337,11 @@ impl PlexClient {
         }
     }
 
-    async fn write_request(&self, method: reqwest::Method, url: &Url) -> Result<reqwest::Response> {
+    pub(super) async fn write_request(
+        &self,
+        method: reqwest::Method,
+        url: &Url,
+    ) -> Result<reqwest::Response> {
         tracing::debug!(
             url = %crate::redact::escape_field(url.as_str()),
             %method,
@@ -349,8 +353,8 @@ impl PlexClient {
             .map_err(|e| anyhow::anyhow!("request failed: {}", e.without_url()))
     }
 
-    /// POST or PUT with the same headers as a read. Never retried: a second
-    /// POST could create a second playlist.
+    /// The same headers as a read. Never retried: a second POST could create a
+    /// second playlist.
     async fn write_xml(&self, method: reqwest::Method, url: Url) -> Result<MediaContainer> {
         let resp = self.write_request(method, &url).await?;
         let status = resp.status();
@@ -515,13 +519,17 @@ impl PlexClient {
         playlist_reply(self.write_xml(reqwest::Method::POST, url).await?)
     }
 
-    async fn append_playlist(&self, id: &str, uri: &str) -> Result<(String, Option<usize>)> {
+    pub(super) async fn append_playlist(
+        &self,
+        id: &str,
+        uri: &str,
+    ) -> Result<(String, Option<usize>)> {
         let mut url = self.url_for(&format!("/playlists/{id}/items"))?;
         url.query_pairs_mut().append_pair("uri", uri);
         playlist_reply(self.write_xml(reqwest::Method::PUT, url).await?)
     }
 
-    async fn leaf_count(&self, id: &str) -> Result<Option<usize>> {
+    pub(super) async fn leaf_count(&self, id: &str) -> Result<Option<usize>> {
         let c = self.get_xml(&format!("/playlists/{id}")).await?;
         Ok(c.playlists.first().and_then(|p| p.leaf_count).map(|n| n as usize))
     }
@@ -653,7 +661,6 @@ impl PlexClient {
         Ok(list)
     }
 
-    /// Tracks of a playlist, in playlist order.
     pub async fn playlist_items(&self, rating_key: &str) -> Result<Vec<Track>> {
         self.get_all_paged(
             &format!("/playlists/{rating_key}/items"),

@@ -56,6 +56,7 @@ async fn all_tabs_render_at_several_sizes() {
             smart: i == 3, // one smart playlist -> ✦ marker
             item_count: Some(12),
             duration_ms: Some(3_100_000),
+            updated_at: None,
             thumb: None,
             summary: None,
         })

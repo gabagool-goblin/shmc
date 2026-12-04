@@ -3,6 +3,7 @@ pub mod client;
 pub mod client_id;
 pub mod discover;
 pub mod models;
+pub mod playlist_edit;
 pub mod radio;
 pub mod report;
 pub mod sonic;

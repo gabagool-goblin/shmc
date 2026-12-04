@@ -186,6 +186,8 @@ pub struct WirePlaylist {
     pub leaf_count: Option<u32>,
     #[serde(rename = "@duration", default, deserialize_with = "lenient")]
     pub duration: Option<u64>,
+    #[serde(rename = "@updatedAt", default, deserialize_with = "lenient")]
+    pub updated_at: Option<i64>,
     #[serde(rename = "@thumb", default)]
     pub thumb: Option<String>,
     /// Present even when `thumb` is absent (smart lists).
@@ -362,6 +364,8 @@ pub struct Playlist {
     pub smart: bool,
     pub item_count: Option<u32>,
     pub duration_ms: Option<u64>,
+    /// Unix seconds.
+    pub updated_at: Option<i64>,
     pub thumb: Option<String>,
     pub summary: Option<String>,
 }
@@ -423,6 +427,7 @@ impl WirePlaylist {
             smart: self.smart.as_deref() == Some("1"),
             item_count: self.leaf_count,
             duration_ms: self.duration,
+            updated_at: self.updated_at,
             thumb: self.thumb.or(self.composite),
             summary: self.summary,
         })
