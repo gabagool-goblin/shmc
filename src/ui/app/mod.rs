@@ -27,6 +27,7 @@ mod list_request;
 mod mpris;
 mod nav;
 mod playlist_edit;
+mod playlist_manage;
 mod playlist_remove;
 mod plex_worker;
 mod queue;

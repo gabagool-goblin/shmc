@@ -36,7 +36,13 @@ impl App {
         }
     }
 
-    fn smart_refusal(&mut self, title: &str) {
+    pub(super) fn forget_undo_of(&mut self, id: &str) {
+        if self.playlist_edit.undo.as_ref().is_some_and(|u| u.playlist == id) {
+            self.playlist_edit.undo = None;
+        }
+    }
+
+    pub(super) fn smart_refusal(&mut self, title: &str) {
         self.transient_err(format!("\"{title}\" is a smart playlist; its tracks can't be changed"));
     }
 
