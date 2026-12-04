@@ -121,6 +121,7 @@ The Discover tab has four groups, and the highlighted entry shows on the right.
 | `a` | Add artist, album, playlist or track to the queue |
 | `i` | Insert after the playing track |
 | `b` | Open the playlist track or Search result in Browser |
+| `d`, `u` | Playlists tab: remove from the open playlist, or undo the last removal |
 | `Esc`, `Backspace` | Browser: go back one column; from artists, return to Queue |
 | `Esc` | Search: go back a step |
 
@@ -162,6 +163,8 @@ Press `:` to open the command line.
 `:save` saves the entire queue in its current order, even when filtered. It only creates playlists; existing playlists are never overwritten or deleted. Duplicate names are rejected. Plex playlists store each track once, so repeated tracks are omitted.
 
 `:add` adds the highlighted track, or the `v` range, to a playlist. Without a name it opens a picker: type to filter, `Enter` adds and `Esc` cancels. Its first row creates a new playlist, named by what you typed or by a name it asks for. With a name, `:add` takes an exact match in any case and offers to create the playlist if there is none. Tracks the playlist already has are skipped, and smart playlists can't be added to. Editing a playlist never changes the queue and doesn't need `plex.allow_writes`.
+
+In the Playlists tab, `d` removes the highlighted track, or the `v` range, from the open playlist, and `u` undoes the last removal, putting the tracks back where they were. Tracks can't be removed from a smart playlist, or while a playlist is loading into the queue.
 
 ## Changing keys
 
@@ -231,8 +234,8 @@ If `[keys]` contains an invalid section, action, key name or duplicate binding w
 | `jump_to_playing` | `o` | queue, discover, browser, playlists, search |
 | `filter` | `/` | queue, browser, playlists |
 | `play` | `Enter` | queue |
-| `remove` | `d` | queue |
-| `undo` | `u` | queue |
+| `remove` | `d` | queue, playlists |
+| `undo` | `u` | queue, playlists |
 | `clear` | `D` | queue |
 | `move_track_down`, `move_track_up` | `J`, `K` | queue |
 | `show_in_browser` | `b` | queue, discover, playlists, search |

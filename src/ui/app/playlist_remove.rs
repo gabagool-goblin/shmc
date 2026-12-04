@@ -1,0 +1,180 @@
+//! Removing tracks from a playlist and putting the last removal back.
+
+use super::playlist_edit::{now_secs, plural};
+use super::{App, ListRef, PlaylistsCol};
+use crate::plex::playlist_edit::{After, PlaylistEdit, RemoveOutcome, RestoreItem, RestoreOutcome};
+use crate::plex::Track;
+use crate::ui::keymap::{Act, KeyCtx};
+use std::collections::HashSet;
+
+pub(super) struct Undo {
+    playlist: String,
+    name: String,
+    items: Vec<RestoreItem>,
+}
+
+fn restore_items(rows: &[Track], removed: &HashSet<&str>) -> Option<Vec<RestoreItem>> {
+    let gone = |t: &Track| t.playlist_item_id.as_deref().is_some_and(|i| removed.contains(i));
+    let mut items = Vec::new();
+    for (i, row) in rows.iter().enumerate().filter(|(_, r)| gone(r)) {
+        let after = match i.checked_sub(1).map(|p| &rows[p]) {
+            None => After::Top,
+            Some(prev) if gone(prev) => After::Previous,
+            Some(prev) => After::Item(prev.playlist_item_id.clone()?),
+        };
+        items.push(RestoreItem { key: row.rating_key.clone(), after });
+    }
+    (!items.is_empty()).then_some(items)
+}
+
+impl App {
+    pub(super) fn playlist_track_act(&mut self, act: Act) {
+        if act == Act::UndoRemove {
+            self.put_back_removal();
+        } else {
+            self.remove_from_playlist();
+        }
+    }
+
+    fn smart_refusal(&mut self, title: &str) {
+        self.transient_err(format!("\"{title}\" is a smart playlist; its tracks can't be changed"));
+    }
+
+    fn remove_from_playlist(&mut self) {
+        if self.playlists.focus == PlaylistsCol::List {
+            let key = self.keymap.first_key(KeyCtx::Playlists, &Act::RemoveFromQueue);
+            let hint = key.map_or(String::new(), |k| format!("{k} removes tracks; "));
+            self.transient(format!("{hint}:delete deletes the playlist"));
+            return;
+        }
+        let Some(id) = self.playlists.tracks_for.clone() else { return };
+        let playlist = self.playlists.list.items.iter().find(|p| p.rating_key == id);
+        let Some((name, smart)) = playlist.map(|p| (p.title.clone(), p.smart)) else { return };
+        if smart {
+            self.smart_refusal(&name);
+            return;
+        }
+        if self.refuse_while_loading() || self.edit_busy() {
+            return;
+        }
+        let total = self.playlists.tracks.items.len();
+        let filter = &self.playlists.tracks.filter;
+        let rows: Vec<usize> = match self.visual_range() {
+            Some((lo, hi)) => (lo..=hi).map(|fi| filter.real(fi, total)).collect(),
+            None => self.real_at(ListRef::PlItems).into_iter().collect(),
+        };
+        let item_ids: Option<Vec<String>> = rows
+            .iter()
+            .filter_map(|&r| self.playlists.tracks.items.get(r))
+            .map(|t| t.playlist_item_id.clone())
+            .collect();
+        let Some(item_ids) = item_ids else {
+            self.transient_err("Plex gave no item id for this track".into());
+            return;
+        };
+        if item_ids.is_empty() {
+            return;
+        }
+        self.visual = None;
+        self.send_edit(PlaylistEdit::Remove { id, name, item_ids }, "removing…");
+    }
+
+    pub(super) fn removed(&mut self, id: String, name: String, outcome: RemoveOutcome) {
+        let n = outcome.removed.len();
+        if n == 0 {
+            if let Some(reason) = outcome.error {
+                self.transient_err(format!("could not remove from \"{name}\": {reason}"));
+            }
+            return;
+        }
+        let gone: HashSet<&str> = outcome.removed.iter().map(String::as_str).collect();
+        let open = self.playlists.tracks_for.as_deref() == Some(id.as_str());
+        let rows = if open {
+            Some(&self.playlists.tracks.items)
+        } else {
+            self.playlists.preview_cache.get(&id)
+        };
+        let items = rows.and_then(|rows| restore_items(rows, &gone));
+        let kept = |t: &Track| !t.playlist_item_id.as_deref().is_some_and(|i| gone.contains(i));
+        if let Some(cached) = self.playlists.preview_cache.get_mut(&id) {
+            cached.retain(kept);
+        }
+        if open {
+            let cursor = self.playlists.tracks.state.selected();
+            self.playlists.tracks.items.retain(kept);
+            self.playlists.tracks_total = self.playlists.tracks_total.map(|t| t.saturating_sub(n));
+            self.refilter(ListRef::PlItems);
+            let visible = self.vis_len(ListRef::PlItems);
+            let at = cursor.map(|c| c.min(visible.saturating_sub(1)));
+            self.playlists.tracks.state.select(at.filter(|_| visible > 0));
+        }
+        if let Some(p) = self.playlists.list.items.iter_mut().find(|p| p.rating_key == id) {
+            p.item_count = p.item_count.map(|c| c.saturating_sub(n as u32));
+            p.updated_at = Some(now_secs());
+        }
+        let can_undo = items.is_some();
+        if let Some(items) = items {
+            self.playlist_edit.undo = Some(Undo { playlist: id, name: name.clone(), items });
+        } else {
+            self.playlist_edit.undo = None;
+        }
+        if let Some(reason) = outcome.error {
+            self.transient_err(format!(
+                "removed {n} track{} from \"{name}\"; stopped: {reason}",
+                plural(n)
+            ));
+            return;
+        }
+        let key = self.keymap.first_key(KeyCtx::Playlists, &Act::UndoRemove);
+        let hint = match key.filter(|_| can_undo) {
+            Some(k) => format!(" · press {k} to undo"),
+            None => String::new(),
+        };
+        self.transient(format!("removed {n} track{} from \"{name}\"{hint}", plural(n)));
+    }
+
+    fn put_back_removal(&mut self) {
+        if self.playlist_edit.undo.is_none() {
+            self.transient("nothing to undo".into());
+            return;
+        }
+        if self.refuse_while_loading() || self.edit_busy() {
+            return;
+        }
+        if let Some(Undo { playlist, name, items }) = self.playlist_edit.undo.as_ref() {
+            let edit = PlaylistEdit::Restore {
+                id: playlist.clone(),
+                name: name.clone(),
+                items: items.clone(),
+            };
+            self.send_edit(edit, "putting back…");
+        }
+    }
+
+    pub(super) fn restored(&mut self, id: String, name: String, outcome: RestoreOutcome) {
+        let n = outcome.restored;
+        if n > 0 || outcome.error.is_none() {
+            self.playlist_edit.undo = None;
+        }
+        let at_end = match outcome.left_at_end {
+            0 => String::new(),
+            k => format!("; {k} at the end"),
+        };
+        match outcome.error {
+            Some(reason) if n == 0 => {
+                self.transient_err(format!("could not put back tracks in \"{name}\": {reason}"));
+            }
+            Some(reason) => self.transient_err(format!(
+                "put back {n} track{} in \"{name}\"{at_end}; stopped: {reason}",
+                plural(n)
+            )),
+            None if n == 0 => self.transient(format!("\"{name}\" already has these tracks")),
+            None => {
+                self.transient(format!("put back {n} track{} in \"{name}\"{at_end}", plural(n)));
+            }
+        }
+        if n > 0 {
+            self.playlist_grew(&id, n);
+        }
+    }
+}
