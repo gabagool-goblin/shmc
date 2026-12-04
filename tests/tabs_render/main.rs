@@ -73,6 +73,7 @@ fn playlist(i: usize) -> Playlist {
         smart: false,
         item_count: Some(12),
         duration_ms: Some(3_100_000),
+        updated_at: None,
         thumb: None,
         summary: None,
     }
@@ -86,6 +87,7 @@ fn listed_playlist(key: &str, title: &str, item_count: u32) -> Playlist {
         smart: false,
         item_count: Some(item_count),
         duration_ms: None,
+        updated_at: None,
         thumb: None,
         summary: None,
     }

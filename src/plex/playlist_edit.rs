@@ -1,0 +1,535 @@
+//! Changes to an existing playlist: add, remove, put back, rename and delete.
+
+use super::client::{redirect_error, NotFound, PlexClient, SAVE_CHUNK};
+use anyhow::{bail, Result};
+use url::Url;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum After {
+    Top,
+    Item(String),
+    /// Right after the track put back just before this one in the same call.
+    Previous,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreItem {
+    pub key: String,
+    pub after: After,
+}
+
+/// `added` is what the playlist's `leafCount` confirmed; `unique` is what was asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AddOutcome {
+    pub added: usize,
+    pub unique: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RemoveOutcome {
+    pub removed: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RestoreOutcome {
+    pub restored: usize,
+    /// Restored tracks that stayed at the end: the anchor was gone or Plex stopped answering.
+    pub left_at_end: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Done,
+    Missing,
+    Failed(String),
+}
+
+#[derive(Debug)]
+pub enum PlaylistEdit {
+    Add { id: String, name: String, keys: Vec<String> },
+    Remove { id: String, name: String, item_ids: Vec<String> },
+    Restore { id: String, name: String, items: Vec<RestoreItem> },
+    Rename { id: String, title: String },
+    Delete { id: String, name: String },
+}
+
+#[derive(Debug)]
+pub enum EditReply {
+    Added { id: String, name: String, outcome: AddOutcome },
+    Removed { id: String, name: String, outcome: RemoveOutcome },
+    Restored { id: String, name: String, outcome: RestoreOutcome },
+    Renamed { id: String, title: String, outcome: Change },
+    Deleted { id: String, name: String, outcome: Change },
+}
+
+impl PlaylistEdit {
+    pub async fn run(self, client: &PlexClient) -> EditReply {
+        match self {
+            Self::Add { id, name, keys } => {
+                let outcome = client.add_to_playlist(&id, &keys).await;
+                EditReply::Added { id, name, outcome }
+            }
+            Self::Remove { id, name, item_ids } => {
+                let outcome = client.remove_playlist_items(&id, &item_ids).await;
+                EditReply::Removed { id, name, outcome }
+            }
+            Self::Restore { id, name, items } => {
+                let outcome = client.restore_playlist_items(&id, &items).await;
+                EditReply::Restored { id, name, outcome }
+            }
+            Self::Rename { id, title } => {
+                let outcome = change(client.rename_playlist(&id, &title).await);
+                EditReply::Renamed { id, title, outcome }
+            }
+            Self::Delete { id, name } => {
+                let outcome = change(client.delete_playlist(&id).await);
+                EditReply::Deleted { id, name, outcome }
+            }
+        }
+    }
+}
+
+fn change(result: Result<()>) -> Change {
+    match result {
+        Ok(()) => Change::Done,
+        Err(e) if e.is::<NotFound>() => Change::Missing,
+        Err(e) => Change::Failed(format!("{e:#}")),
+    }
+}
+
+fn plain_ids(ids: &[String]) -> bool {
+    ids.iter().all(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn unique_keys(keys: &[String]) -> Vec<&str> {
+    let mut seen = std::collections::HashSet::new();
+    keys.iter().map(String::as_str).filter(|k| seen.insert(*k)).collect()
+}
+
+struct Appended {
+    before: usize,
+    outcome: AddOutcome,
+}
+
+impl PlexClient {
+    /// A 404 is a [`NotFound`].
+    async fn write_status(&self, method: reqwest::Method, url: Url) -> Result<()> {
+        let resp = self.write_request(method, &url).await?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            bail!(
+                "Plex refused the playlist change (HTTP {status}); this account may not be allowed to edit playlists"
+            );
+        }
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(NotFound(crate::redact::escape_field(url.path()).to_string()).into());
+        }
+        if !status.is_success() {
+            if let Some(msg) = redirect_error(&resp) {
+                bail!(msg);
+            }
+            bail!("Plex returned HTTP {status}");
+        }
+        Ok(())
+    }
+
+    /// Plex drops a track the playlist already has without an error, so the
+    /// playlist's `leafCount` before and after says what was added.
+    pub async fn add_to_playlist(&self, id: &str, keys: &[String]) -> AddOutcome {
+        self.append_unique(id, keys, SAVE_CHUNK).await.outcome
+    }
+
+    async fn append_unique(&self, id: &str, keys: &[String], chunk: usize) -> Appended {
+        let stop = |before: usize, outcome: AddOutcome| Appended { before, outcome };
+        let fail = |reason: &str| {
+            stop(0, AddOutcome { error: Some(reason.to_string()), ..AddOutcome::default() })
+        };
+        if keys.is_empty() {
+            return fail("no tracks to add");
+        }
+        if !plain_ids(keys) {
+            return fail("a track has an unexpected id");
+        }
+        let unique = unique_keys(keys);
+        let machine = match self.machine_id().await {
+            Ok(m) => m,
+            Err(e) => return fail(&format!("{e:#}")),
+        };
+        let before = match self.leaf_count(id).await {
+            Ok(Some(n)) => n,
+            Ok(None) => return fail("Plex did not say how many tracks the playlist has"),
+            Err(e) => return fail(&format!("{e:#}")),
+        };
+        let mut outcome = AddOutcome { unique: unique.len(), ..AddOutcome::default() };
+        for part in unique.chunks(chunk.max(1)) {
+            let uri = format!(
+                "server://{machine}/com.plexapp.plugins.library/library/metadata/{}",
+                part.join(",")
+            );
+            let reply = match self.append_playlist(id, &uri).await {
+                Ok((_, Some(n))) => Ok(n),
+                Ok((_, None)) => match self.leaf_count(id).await {
+                    Ok(Some(n)) => Ok(n),
+                    Ok(None) => Err("Plex did not say how many tracks it added".to_string()),
+                    Err(e) => Err(format!("{e:#}")),
+                },
+                Err(e) => Err(format!("{e:#}")),
+            };
+            match reply {
+                Ok(after) => outcome.added = after.saturating_sub(before),
+                Err(reason) => {
+                    outcome.error = Some(reason);
+                    break;
+                }
+            }
+        }
+        stop(before, outcome)
+    }
+
+    /// An item Plex no longer has counts as removed.
+    pub async fn remove_playlist_items(&self, id: &str, item_ids: &[String]) -> RemoveOutcome {
+        let mut outcome = RemoveOutcome::default();
+        if !plain_ids(item_ids) {
+            outcome.error = Some("a track has an unexpected item id".into());
+            return outcome;
+        }
+        for item in item_ids {
+            let result = match self.url_for(&format!("/playlists/{id}/items/{item}")) {
+                Ok(url) => self.write_status(reqwest::Method::DELETE, url).await,
+                Err(e) => Err(e),
+            };
+            match result {
+                Ok(()) => outcome.removed.push(item.clone()),
+                Err(e) if e.is::<NotFound>() => outcome.removed.push(item.clone()),
+                Err(e) => {
+                    outcome.error = Some(format!("{e:#}"));
+                    break;
+                }
+            }
+        }
+        outcome
+    }
+
+    pub async fn restore_playlist_items(&self, id: &str, items: &[RestoreItem]) -> RestoreOutcome {
+        let mut seen = std::collections::HashSet::new();
+        let items: Vec<&RestoreItem> =
+            items.iter().filter(|i| seen.insert(i.key.as_str())).collect();
+        let keys: Vec<String> = items.iter().map(|i| i.key.clone()).collect();
+        let appended = self.append_unique(id, &keys, SAVE_CHUNK).await;
+        let added = appended.outcome.added;
+        let mut outcome = RestoreOutcome { restored: added, left_at_end: added, error: None };
+        if let Some(reason) = appended.outcome.error {
+            outcome.error = Some(reason);
+            return outcome;
+        }
+        if added == 0 {
+            return outcome;
+        }
+        let tail = match self.playlist_items_page(id, appended.before, added).await {
+            Ok(t) => t,
+            Err(e) => {
+                outcome.error = Some(format!("{e:#}"));
+                return outcome;
+            }
+        };
+        // A key Plex dropped as a duplicate has no entry in the tail.
+        let mut tail = tail.into_iter().peekable();
+        let mut placed: Option<String> = None;
+        for item in items {
+            let new_id = match tail.peek() {
+                Some(t) if t.rating_key == item.key => tail.next().and_then(|t| t.playlist_item_id),
+                _ => None,
+            };
+            let Some(new_id) = new_id else {
+                placed = None;
+                continue;
+            };
+            let anchor = match (&item.after, &placed) {
+                (After::Top, _) => None,
+                (After::Item(x), _) => Some(x.clone()),
+                (After::Previous, Some(p)) => Some(p.clone()),
+                (After::Previous, None) => {
+                    placed = Some(new_id);
+                    continue;
+                }
+            };
+            placed = Some(new_id.clone());
+            match self.move_item(id, &new_id, anchor.as_deref()).await {
+                Ok(()) => outcome.left_at_end = outcome.left_at_end.saturating_sub(1),
+                Err(e) if e.is::<NotFound>() => {}
+                Err(e) => {
+                    outcome.error = Some(format!("{e:#}"));
+                    break;
+                }
+            }
+        }
+        outcome
+    }
+
+    async fn move_item(&self, id: &str, item: &str, after: Option<&str>) -> Result<()> {
+        let mut url = self.url_for(&format!("/playlists/{id}/items/{item}/move"))?;
+        if let Some(after) = after {
+            url.query_pairs_mut().append_pair("after", after);
+        }
+        self.write_status(reqwest::Method::PUT, url).await
+    }
+
+    pub async fn rename_playlist(&self, id: &str, title: &str) -> Result<()> {
+        let mut url = self.url_for(&format!("/playlists/{id}"))?;
+        url.query_pairs_mut().append_pair("title", title);
+        self.write_status(reqwest::Method::PUT, url).await
+    }
+
+    pub async fn delete_playlist(&self, id: &str) -> Result<()> {
+        let url = self.url_for(&format!("/playlists/{id}"))?;
+        self.write_status(reqwest::Method::DELETE, url).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::client::testing::{serve_full, Seen};
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    type Rows = Arc<Mutex<Vec<(String, String)>>>;
+
+    fn param(line: &str, name: &str) -> Option<String> {
+        let path = line.split(' ').nth(1)?;
+        let url = Url::parse(&format!("http://x{path}")).ok()?;
+        url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned())
+    }
+
+    fn uri_keys(line: &str) -> Vec<String> {
+        let uri = param(line, "uri").unwrap();
+        uri.rsplit_once('/').unwrap().1.split(',').map(String::from).collect()
+    }
+
+    fn rows(pairs: &[(&str, &str)]) -> Rows {
+        Arc::new(Mutex::new(pairs.iter().map(|(k, i)| (k.to_string(), i.to_string())).collect()))
+    }
+
+    fn keys(ks: &[&str]) -> Vec<String> {
+        ks.iter().map(|k| k.to_string()).collect()
+    }
+
+    fn writes(seen: &Seen) -> Vec<String> {
+        seen.lock().unwrap().iter().filter(|l| !l.starts_with("GET ")).cloned().collect()
+    }
+
+    async fn server(state: &Rows, fail: &'static str) -> (String, Seen) {
+        let state = state.clone();
+        let next_id = Mutex::new(100usize);
+        let (base, seen, _) = serve_full(move |line| {
+            let mut rows = state.lock().unwrap();
+            let item = line.split('/').nth(4).unwrap_or("");
+            let item = item.split(['?', ' ']).next().unwrap_or("").to_string();
+            if line.starts_with("GET /identity") {
+                (200, "<MediaContainer machineIdentifier=\"m1\"/>".into())
+            } else if line.starts_with("GET /playlists/77 ") {
+                let n = rows.len();
+                (200, format!("<MediaContainer><Playlist ratingKey=\"77\" leafCount=\"{n}\"/></MediaContainer>"))
+            } else if line.starts_with("GET /playlists/77/items") {
+                let start: usize = param(line, "X-Plex-Container-Start").unwrap().parse().unwrap();
+                let size: usize = param(line, "X-Plex-Container-Size").unwrap().parse().unwrap();
+                let body: String = rows
+                    .iter()
+                    .skip(start)
+                    .take(size)
+                    .map(|(k, i)| format!("<Track ratingKey=\"{k}\" key=\"/library/metadata/{k}\" title=\"T{k}\" playlistItemID=\"{i}\"><Media><Part id=\"{k}\" key=\"/library/parts/{k}/f.mp3\"/></Media></Track>"))
+                    .collect();
+                (200, format!("<MediaContainer>{body}</MediaContainer>"))
+            } else if line.starts_with("PUT /playlists/77/items?") {
+                if uri_keys(line).iter().any(|k| k == fail) {
+                    return (500, String::new());
+                }
+                for k in uri_keys(line) {
+                    if !rows.iter().any(|(rk, _)| *rk == k) {
+                        let mut n = next_id.lock().unwrap();
+                        rows.push((k, n.to_string()));
+                        *n += 1;
+                    }
+                }
+                let n = rows.len();
+                (200, format!("<MediaContainer><Playlist ratingKey=\"77\" leafCount=\"{n}\"/></MediaContainer>"))
+            } else if line.starts_with("PUT /playlists/77/items/") && line.contains("/move") {
+                let Some(from) = rows.iter().position(|(_, i)| *i == item) else {
+                    return (404, String::new());
+                };
+                let after = param(line, "after");
+                let at = match &after {
+                    None => 0,
+                    Some(a) => match rows.iter().position(|(_, i)| i == a) {
+                        Some(p) => p + 1,
+                        None => return (404, String::new()),
+                    },
+                };
+                let row = rows.remove(from);
+                let at = if at > from { at - 1 } else { at };
+                rows.insert(at, row);
+                (200, String::new())
+            } else if line.starts_with("DELETE /playlists/77/items/") {
+                if item == fail {
+                    return (500, String::new());
+                }
+                match rows.iter().position(|(_, i)| *i == item) {
+                    Some(p) => {
+                        rows.remove(p);
+                        (200, String::new())
+                    }
+                    None => (404, String::new()),
+                }
+            } else if line.starts_with("PUT /playlists/77?") || line.starts_with("DELETE /playlists/77 ") {
+                (200, String::new())
+            } else {
+                (404, String::new())
+            }
+        })
+        .await;
+        (base, seen)
+    }
+
+    fn order(state: &Rows) -> Vec<String> {
+        state.lock().unwrap().iter().map(|(k, _)| k.clone()).collect()
+    }
+
+    #[tokio::test]
+    async fn add_sends_each_track_once_in_chunks_and_counts_what_plex_kept() {
+        let state = rows(&[("2", "10")]);
+        let (base, seen) = server(&state, "").await;
+        let outcome = PlexClient::new(&base, "faketoken-edit")
+            .append_unique("77", &keys(&["1", "2", "2", "3", "4"]), 2)
+            .await
+            .outcome;
+        assert_eq!(outcome, AddOutcome { added: 3, unique: 4, error: None });
+        let w = writes(&seen);
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(w[0].starts_with("PUT /playlists/77/items?"));
+        assert_eq!(uri_keys(&w[0]), ["1", "2"]);
+        assert_eq!(uri_keys(&w[1]), ["3", "4"]);
+        assert_eq!(order(&state), ["2", "1", "3", "4"]);
+    }
+
+    #[tokio::test]
+    async fn remove_sends_one_delete_per_item_and_counts_a_missing_one() {
+        let state = rows(&[("1", "10"), ("3", "12")]);
+        let (base, seen) = server(&state, "").await;
+        let outcome = PlexClient::new(&base, "faketoken-edit")
+            .remove_playlist_items("77", &keys(&["10", "11", "12"]))
+            .await;
+        assert_eq!(outcome.removed, ["10", "11", "12"]);
+        assert_eq!(outcome.error, None);
+        assert_eq!(
+            writes(&seen)
+                .iter()
+                .map(|l| l.split(' ').take(2).collect::<Vec<_>>().join(" "))
+                .collect::<Vec<_>>(),
+            [
+                "DELETE /playlists/77/items/10",
+                "DELETE /playlists/77/items/11",
+                "DELETE /playlists/77/items/12"
+            ]
+        );
+        assert!(order(&state).is_empty());
+    }
+
+    #[tokio::test]
+    async fn remove_stops_at_a_failure_and_reports_what_went() {
+        let state = rows(&[("1", "10"), ("2", "11"), ("3", "12")]);
+        let (base, seen) = server(&state, "11").await;
+        let outcome = PlexClient::new(&base, "faketoken-edit")
+            .remove_playlist_items("77", &keys(&["10", "11", "12"]))
+            .await;
+        assert_eq!(outcome.removed, ["10"]);
+        assert!(outcome.error.is_some_and(|e| e.contains("500")));
+        assert_eq!(writes(&seen).len(), 2, "nothing is sent after the failure");
+        assert_eq!(order(&state), ["2", "3"]);
+    }
+
+    #[tokio::test]
+    async fn restore_moves_each_track_after_its_anchor_and_counts_a_missing_one() {
+        let state = rows(&[("1", "10"), ("5", "14")]);
+        let (base, seen) = server(&state, "").await;
+        let item = |key: &str, after| RestoreItem { key: key.into(), after };
+        let outcome = PlexClient::new(&base, "faketoken-edit")
+            .restore_playlist_items(
+                "77",
+                &[
+                    item("4", After::Top),
+                    item("2", After::Item("10".into())),
+                    item("3", After::Previous),
+                    item("9", After::Item("999".into())),
+                ],
+            )
+            .await;
+        assert_eq!(outcome, RestoreOutcome { restored: 4, left_at_end: 1, error: None });
+        let moves: Vec<String> =
+            writes(&seen).into_iter().filter(|l| l.contains("/move")).collect();
+        let moves: Vec<(String, Option<String>)> = moves
+            .iter()
+            .map(|l| (l.split('/').nth(4).unwrap().to_string(), param(l, "after")))
+            .collect();
+        let expect = |id: &str, after: Option<&str>| (id.to_string(), after.map(String::from));
+        assert_eq!(
+            moves,
+            [
+                expect("100", None),
+                expect("101", Some("10")),
+                expect("102", Some("101")),
+                expect("103", Some("999"))
+            ]
+        );
+        assert_eq!(order(&state), ["4", "1", "2", "3", "5", "9"]);
+    }
+
+    #[tokio::test]
+    async fn restore_counts_what_an_interrupted_append_left_at_the_end() {
+        let state = rows(&[("1", "10")]);
+        let (base, _) = server(&state, "1120").await;
+        let items: Vec<RestoreItem> = (0..150)
+            .map(|i| RestoreItem { key: format!("{}", 1000 + i), after: After::Item("10".into()) })
+            .collect();
+        let outcome =
+            PlexClient::new(&base, "faketoken-edit").restore_playlist_items("77", &items).await;
+        assert_eq!((outcome.restored, outcome.left_at_end), (100, 100));
+        assert!(outcome.error.is_some_and(|e| e.contains("500")));
+        assert_eq!(order(&state).len(), 101);
+    }
+
+    #[tokio::test]
+    async fn restore_after_a_skipped_duplicate_leaves_the_next_track_at_the_end() {
+        let state = rows(&[("1", "10"), ("5", "14")]);
+        let (base, _) = server(&state, "").await;
+        let item = |key: &str, after| RestoreItem { key: key.into(), after };
+        let outcome = PlexClient::new(&base, "faketoken-edit")
+            .restore_playlist_items(
+                "77",
+                &[
+                    item("2", After::Item("10".into())),
+                    item("5", After::Item("13".into())),
+                    item("6", After::Previous),
+                ],
+            )
+            .await;
+        assert_eq!(outcome, RestoreOutcome { restored: 2, left_at_end: 1, error: None });
+        assert_eq!(order(&state), ["1", "2", "5", "6"]);
+    }
+
+    #[tokio::test]
+    async fn rename_and_delete_address_the_playlist() {
+        let state = rows(&[]);
+        let (base, seen) = server(&state, "").await;
+        let client = PlexClient::new(&base, "faketoken-edit");
+        client.rename_playlist("77", "Road & trip").await.unwrap();
+        client.delete_playlist("77").await.unwrap();
+        let w = writes(&seen);
+        assert!(w[0].starts_with("PUT /playlists/77?"), "{w:?}");
+        assert_eq!(param(&w[0], "title").as_deref(), Some("Road & trip"));
+        assert!(w[1].starts_with("DELETE /playlists/77 "), "{w:?}");
+        let gone = client.rename_playlist("88", "x").await.unwrap_err();
+        assert!(gone.is::<NotFound>());
+    }
+}
