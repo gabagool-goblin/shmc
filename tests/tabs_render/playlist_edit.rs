@@ -1,7 +1,7 @@
 use super::*;
 use ratatui::backend::TestBackend;
 use shmc::plex::playlist_edit::{
-    AddOutcome, After, EditReply, PlaylistEdit, RemoveOutcome, RestoreItem, RestoreOutcome,
+    AddOutcome, After, Change, EditReply, PlaylistEdit, RemoveOutcome, RestoreItem, RestoreOutcome,
 };
 use shmc::ui::app::BrowserCol;
 
@@ -495,3 +495,130 @@ async fn reloading_the_open_playlist_after_an_edit_keeps_the_cursor() {
     assert_eq!(app.playlists.tracks.state.selected(), Some(0), "a plain load starts at the top");
 }
 
+fn renamed_reply(id: &str, title: &str, outcome: Change) -> Msg {
+    Msg::PlaylistEdited(EditReply::Renamed { id: id.into(), title: title.into(), outcome })
+}
+
+fn deleted_reply(id: &str, name: &str, outcome: Change) -> Msg {
+    Msg::PlaylistEdited(EditReply::Deleted { id: id.into(), name: name.into(), outcome })
+}
+
+#[tokio::test]
+async fn rename_sends_the_highlighted_playlist_and_the_new_name() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    on_playlist(&mut app, 1);
+    run_cmd(&mut app, "rename Late  Drive");
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Rename { id, title }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!((id.as_str(), title.as_str()), ("p1", "Late  Drive"));
+}
+
+#[tokio::test]
+async fn rename_to_another_playlists_name_sends_nothing() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    on_playlist(&mut app, 1);
+    run_cmd(&mut app, "rename night MIX 02");
+    assert!(sent(&mut plex).is_empty());
+    assert!(app.status.contains("already exists"), "{}", app.status);
+}
+
+#[tokio::test]
+async fn rename_and_delete_only_work_in_the_playlists_tab() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    on_playlist(&mut app, 1);
+    app.tab = Tab::Browser;
+    run_cmd(&mut app, "rename x");
+    run_cmd(&mut app, "delete");
+    app.handle_msg(key('y'));
+    assert!(sent(&mut plex).is_empty());
+}
+
+#[tokio::test]
+async fn rename_reply_sorts_the_list_and_keeps_the_cursor_on_the_playlist() {
+    let (mut app, _plex) = new_app_with_plex().await;
+    app.tab = Tab::Playlists;
+    app.playlists.list.items = vec![
+        listed_playlist("a", "Alpha", 1),
+        listed_playlist("m", "Mid", 1),
+        listed_playlist("z", "Zed", 1),
+    ];
+    app.playlists.list.state.select(Some(1));
+    app.handle_msg(renamed_reply("m", "Zulu", Change::Done));
+    let titles: Vec<&str> = app.playlists.list.items.iter().map(|p| p.title.as_str()).collect();
+    assert_eq!(titles, ["Alpha", "Zed", "Zulu"]);
+    assert_eq!(app.playlists.list.state.selected(), Some(2));
+}
+
+#[tokio::test]
+async fn rename_that_hides_the_playlist_from_the_filter_keeps_a_selection() {
+    let (mut app, _plex) = new_app_with_plex().await;
+    app.tab = Tab::Playlists;
+    app.playlists.list.items = vec![
+        listed_playlist("a", "Road Mix", 1),
+        listed_playlist("m", "Road Trip", 1),
+        listed_playlist("z", "Zed", 1),
+    ];
+    let titles: Vec<String> = app.playlists.list.items.iter().map(|p| p.title.clone()).collect();
+    app.playlists.list.filter.text = "road".into();
+    app.playlists.list.filter.apply(titles.len(), |i| titles[i].to_lowercase().contains("road"));
+    app.playlists.list.state.select(Some(1));
+    app.handle_msg(renamed_reply("m", "Night", Change::Done));
+    assert_eq!(app.playlists.list.state.selected(), Some(0));
+}
+
+#[tokio::test]
+async fn delete_asks_first_and_deletes_after_y() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    on_playlist(&mut app, 2);
+    run_cmd(&mut app, "delete");
+    assert!(sent(&mut plex).is_empty(), "deleted without asking");
+    app.handle_msg(key('y'));
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Delete { id, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(id, "p2");
+}
+
+#[tokio::test]
+async fn delete_is_cancelled_by_another_key() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    on_playlist(&mut app, 2);
+    run_cmd(&mut app, "delete");
+    app.handle_msg(key('n'));
+    assert!(sent(&mut plex).is_empty());
+}
+
+#[tokio::test]
+async fn delete_reply_drops_the_row_and_clears_the_open_tracks() {
+    let (mut app, _plex) = new_app_with_plex().await;
+    on_playlist(&mut app, 2);
+    app.playlists.tracks_for = Some("p2".into());
+    app.playlists.tracks.items = (0..3).map(track).collect();
+    app.playlists.preview_cache.insert("p2".into(), vec![track(0)]);
+    app.handle_msg(deleted_reply("p2", "Night Mix 02", Change::Done));
+    assert_eq!(app.playlists.list.items.len(), 2);
+    assert_eq!(app.playlists.list.state.selected(), Some(1));
+    assert!(app.playlists.tracks.items.is_empty());
+    assert_ne!(app.playlists.tracks_for.as_deref(), Some("p2"));
+    assert!(app.playlists.preview_cache.is_empty());
+}
+
+#[tokio::test]
+async fn deleting_a_playlist_drops_its_undo() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 4);
+    app.handle_msg(removed(&["i1"], None));
+    app.handle_msg(deleted_reply("p1", "Road Trip", Change::Done));
+    app.tab = Tab::Playlists;
+    keys(&mut app, "u");
+    assert!(edits(&mut plex).is_empty());
+}
+
+#[tokio::test]
+async fn a_playlist_gone_from_the_server_reloads_the_list() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    on_playlist(&mut app, 1);
+    app.handle_msg(renamed_reply("p1", "New", Change::Missing));
+    assert!(app.status.contains("no longer on the server"), "{}", app.status);
+    assert!(sent(&mut plex).iter().any(|c| matches!(c, PlexCmd::LoadPlaylists)));
+    assert_eq!(app.playlists.list.items[1].title, "Night Mix 01");
+}

@@ -19,6 +19,9 @@ enum Command<'a> {
     BadSave,
     /// Empty opens the picker.
     Add(&'a str),
+    Rename(&'a str),
+    BadRename,
+    Delete,
     Shuffle,
     Repeat,
     Single,
@@ -47,6 +50,12 @@ fn parse_command(raw: &str) -> Command<'_> {
             return Command::Add(rest.trim());
         }
     }
+    if let Some(rest) = raw.strip_prefix("rename") {
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            let name = rest.trim();
+            return if name.is_empty() { Command::BadRename } else { Command::Rename(name) };
+        }
+    }
     let parts: Vec<&str> = raw.split_whitespace().collect();
     match parts.as_slice() {
         [] => Command::Empty,
@@ -61,6 +70,7 @@ fn parse_command(raw: &str) -> Command<'_> {
         ["vol", n] => Command::Volume(n),
         ["vol", ..] => Command::BadVolume,
         ["clear"] => Command::Clear,
+        ["delete"] => Command::Delete,
         ["shuffle"] => Command::Shuffle,
         ["repeat"] => Command::Repeat,
         ["single"] => Command::Single,
@@ -508,6 +518,9 @@ impl App {
             Command::Save(name) => self.save_queue_as_playlist(name),
             Command::BadSave => self.transient_err("usage: :save <name>".into()),
             Command::Add(name) => self.add_command(name),
+            Command::Rename(name) => self.rename_command(name),
+            Command::BadRename => self.transient_err("usage: :rename <name>".into()),
+            Command::Delete => self.delete_command(),
             Command::Shuffle => self.exec(Act::ToggleShuffle),
             Command::Repeat => self.exec(Act::ToggleRepeat),
             Command::Single => self.exec(Act::ToggleSingle),
@@ -818,6 +831,11 @@ mod tests {
         assert_eq!(parse_command("add"), Command::Add(""));
         assert_eq!(parse_command(":add  Road   trip "), Command::Add("Road   trip"));
         assert_eq!(parse_command("added"), Command::Unknown("added"));
+        assert_eq!(parse_command(":rename  Road   trip "), Command::Rename("Road   trip"));
+        assert_eq!(parse_command("rename"), Command::BadRename);
+        assert_eq!(parse_command("renamed x"), Command::Unknown("renamed x"));
+        assert_eq!(parse_command("delete"), Command::Delete);
+        assert_eq!(parse_command("delete now"), Command::Unknown("delete now"));
         assert_eq!(parse_command("clear"), Command::Clear);
         assert_eq!(parse_command("shuffle"), Command::Shuffle);
         assert_eq!(parse_command("random"), Command::Unknown("random"));

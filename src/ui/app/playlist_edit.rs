@@ -31,9 +31,13 @@ struct Picker {
 }
 
 struct Question {
-    name: String,
-    keys: Vec<String>,
+    ask: Ask,
     armed_at: Instant,
+}
+
+pub(super) enum Ask {
+    Create { name: String, keys: Vec<String> },
+    Delete { id: String, name: String },
 }
 
 pub struct PickerRow {
@@ -206,11 +210,15 @@ impl App {
     }
 
     fn ask_create(&mut self, name: String, keys: Vec<String>) {
-        self.pending_playlist = None;
-        self.pending_clear = None;
         let question =
             format!("no playlist named \"{name}\": y creates it · any other key cancels");
-        self.playlist_edit.question = Some(Question { name, keys, armed_at: Instant::now() });
+        self.ask(Ask::Create { name, keys }, question);
+    }
+
+    pub(super) fn ask(&mut self, ask: Ask, question: String) {
+        self.pending_playlist = None;
+        self.pending_clear = None;
+        self.playlist_edit.question = Some(Question { ask, armed_at: Instant::now() });
         self.transient_secs(question, self.confirm_timeout_secs, false);
     }
 
@@ -220,8 +228,11 @@ impl App {
         if q.armed_at.elapsed() >= Duration::from_secs(self.confirm_timeout_secs) {
             return false;
         }
-        match key {
-            KeyCode::Char('y' | 'Y') => self.create_playlist(q.name, q.keys),
+        match (key, q.ask) {
+            (KeyCode::Char('y' | 'Y'), Ask::Create { name, keys }) => {
+                self.create_playlist(name, keys);
+            }
+            (KeyCode::Char('y' | 'Y'), Ask::Delete { id, name }) => self.send_delete(id, name),
             _ => self.transient("cancelled".into()),
         }
         true
@@ -343,7 +354,8 @@ impl App {
             EditReply::Added { id, name, outcome } => self.added(id, name, outcome),
             EditReply::Removed { id, name, outcome } => self.removed(id, name, outcome),
             EditReply::Restored { id, name, outcome } => self.restored(id, name, outcome),
-            _ => {}
+            EditReply::Renamed { id, title, outcome } => self.renamed(id, title, outcome),
+            EditReply::Deleted { id, name, outcome } => self.deleted(id, name, outcome),
         }
     }
 
