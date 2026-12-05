@@ -52,6 +52,7 @@ pub enum PlaylistEdit {
     Add { id: String, name: String, keys: Vec<String> },
     Remove { id: String, name: String, item_ids: Vec<String> },
     Restore { id: String, name: String, items: Vec<RestoreItem> },
+    Move { id: String, name: String, item: String, after: Option<String> },
     Rename { id: String, title: String },
     Delete { id: String, name: String },
 }
@@ -61,6 +62,7 @@ pub enum EditReply {
     Added { id: String, name: String, outcome: AddOutcome },
     Removed { id: String, name: String, outcome: RemoveOutcome },
     Restored { id: String, name: String, outcome: RestoreOutcome },
+    Moved { id: String, name: String, outcome: Change },
     Renamed { id: String, title: String, outcome: Change },
     Deleted { id: String, name: String, outcome: Change },
 }
@@ -79,6 +81,10 @@ impl PlaylistEdit {
             Self::Restore { id, name, items } => {
                 let outcome = client.restore_playlist_items(&id, &items).await;
                 EditReply::Restored { id, name, outcome }
+            }
+            Self::Move { id, name, item, after } => {
+                let outcome = change(client.move_playlist_item(&id, &item, after.as_deref()).await);
+                EditReply::Moved { id, name, outcome }
             }
             Self::Rename { id, title } => {
                 let outcome = change(client.rename_playlist(&id, &title).await);
@@ -267,6 +273,19 @@ impl PlexClient {
             }
         }
         outcome
+    }
+
+    pub async fn move_playlist_item(
+        &self,
+        id: &str,
+        item: &str,
+        after: Option<&str>,
+    ) -> Result<()> {
+        let ids: Vec<String> = std::iter::once(item).chain(after).map(String::from).collect();
+        if !plain_ids(&ids) {
+            bail!("a track has an unexpected item id");
+        }
+        self.move_item(id, item, after).await
     }
 
     async fn move_item(&self, id: &str, item: &str, after: Option<&str>) -> Result<()> {
@@ -516,6 +535,45 @@ mod tests {
             .await;
         assert_eq!(outcome, RestoreOutcome { restored: 2, left_at_end: 1, error: None });
         assert_eq!(order(&state), ["1", "2", "5", "6"]);
+    }
+
+    #[tokio::test]
+    async fn move_with_an_anchor_sends_one_put_after_it() {
+        let state = rows(&[("1", "10"), ("2", "11"), ("3", "12")]);
+        let (base, seen) = server(&state, "").await;
+        let client = PlexClient::new(&base, "faketoken-edit");
+        client.move_playlist_item("77", "10", Some("11")).await.unwrap();
+        let w = writes(&seen);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].starts_with("PUT /playlists/77/items/10/move?"), "{w:?}");
+        assert_eq!(param(&w[0], "after").as_deref(), Some("11"));
+        assert_eq!(order(&state), ["2", "1", "3"]);
+    }
+
+    #[tokio::test]
+    async fn move_without_an_anchor_goes_to_the_top() {
+        let state = rows(&[("1", "10"), ("2", "11"), ("3", "12")]);
+        let (base, seen) = server(&state, "").await;
+        let client = PlexClient::new(&base, "faketoken-edit");
+        client.move_playlist_item("77", "12", None).await.unwrap();
+        let w = writes(&seen);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(param(&w[0], "after"), None);
+        assert_eq!(order(&state), ["3", "1", "2"]);
+    }
+
+    #[tokio::test]
+    async fn move_of_an_item_plex_no_longer_has_is_missing() {
+        let state = rows(&[("1", "10")]);
+        let (base, _) = server(&state, "").await;
+        let edit = PlaylistEdit::Move {
+            id: "77".into(),
+            name: "Road Trip".into(),
+            item: "99".into(),
+            after: None,
+        };
+        let reply = edit.run(&PlexClient::new(&base, "faketoken-edit")).await;
+        assert!(matches!(reply, EditReply::Moved { outcome: Change::Missing, .. }), "{reply:?}");
     }
 
     #[tokio::test]
