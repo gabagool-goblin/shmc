@@ -354,6 +354,7 @@ impl App {
             EditReply::Added { id, name, outcome } => self.added(id, name, outcome),
             EditReply::Removed { id, name, outcome } => self.removed(id, name, outcome),
             EditReply::Restored { id, name, outcome } => self.restored(id, name, outcome),
+            EditReply::Moved { .. } => {}
             EditReply::Renamed { id, title, outcome } => self.renamed(id, title, outcome),
             EditReply::Deleted { id, name, outcome } => self.deleted(id, name, outcome),
         }
