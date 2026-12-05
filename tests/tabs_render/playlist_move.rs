@@ -1,0 +1,282 @@
+use super::playlist_edit::{edits, open_playlist, playlist_keys, removed, Plex};
+use super::*;
+use shmc::plex::playlist_edit::{Change, EditReply, PlaylistEdit};
+use std::time::Duration;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+async fn app_with_msgs() -> (TestApp, UnboundedReceiver<PlexCmd>, UnboundedReceiver<Msg>) {
+    new_app_with_msgs(ascii_ui(), &KeyTable::default()).await
+}
+
+async fn when_due(msgs: &mut UnboundedReceiver<Msg>) -> Msg {
+    let wait = async {
+        loop {
+            match msgs.recv().await {
+                Some(m @ Msg::PlaylistMoveDue { .. }) => return m,
+                Some(_) => {}
+                None => panic!("the channel closed"),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), wait).await.expect("the timer never fired")
+}
+
+fn move_of(item: &str, after: Option<&str>) -> (String, Option<String>) {
+    (item.to_string(), after.map(String::from))
+}
+
+fn moves(sent: Vec<PlaylistEdit>) -> Vec<(String, Option<String>)> {
+    sent.into_iter()
+        .map(|e| match e {
+            PlaylistEdit::Move { item, after, .. } => (item, after),
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+fn moved_reply(outcome: Change) -> Msg {
+    Msg::PlaylistEdited(EditReply::Moved { id: "p1".into(), name: "Road Trip".into(), outcome })
+}
+
+#[tokio::test]
+async fn j_swaps_the_rows_and_the_cursor_follows_before_anything_is_sent() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 4);
+    let rows = app.playlists.tracks.items.clone();
+    app.playlists.preview_cache.insert("p1".into(), rows);
+    keys(&mut app, "J");
+    assert_eq!(playlist_keys(&app), ["t1", "t0", "t2", "t3"]);
+    assert_eq!(app.playlists.tracks.state.selected(), Some(1));
+    let cached: Vec<&str> =
+        app.playlists.preview_cache["p1"].iter().map(|t| t.rating_key.as_str()).collect();
+    assert_eq!(cached, ["t1", "t0", "t2", "t3"]);
+    assert!(sent(&mut plex).is_empty(), "sent before the timer");
+}
+
+#[tokio::test]
+async fn presses_on_one_track_send_one_move_when_the_timer_fires() {
+    let (mut app, mut plex, mut msgs) = app_with_msgs().await;
+    open_playlist(&mut app, false, 5);
+    keys(&mut app, "JJJ");
+    for _ in 0..3 {
+        let due = when_due(&mut msgs).await;
+        app.handle_msg(due);
+    }
+    assert_eq!(moves(edits(&mut plex)), [move_of("i0", Some("i3"))]);
+    assert_eq!(playlist_keys(&app), ["t1", "t2", "t3", "t0", "t4"]);
+}
+
+#[tokio::test]
+async fn k_to_the_top_moves_to_the_top() {
+    let (mut app, mut plex, mut msgs) = app_with_msgs().await;
+    open_playlist(&mut app, false, 4);
+    app.playlists.tracks.state.select(Some(2));
+    keys(&mut app, "KK");
+    for _ in 0..2 {
+        let due = when_due(&mut msgs).await;
+        app.handle_msg(due);
+    }
+    assert_eq!(moves(edits(&mut plex)), [move_of("i2", None)]);
+    assert_eq!(playlist_keys(&app), ["t2", "t0", "t1", "t3"]);
+}
+
+#[tokio::test]
+async fn moving_another_track_sends_the_pending_move_at_once() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 5);
+    keys(&mut app, "J");
+    app.playlists.tracks.state.select(Some(3));
+    keys(&mut app, "J");
+    assert_eq!(moves(edits(&mut plex)), [move_of("i0", Some("i1"))]);
+    assert_eq!(playlist_keys(&app), ["t1", "t0", "t2", "t4", "t3"]);
+}
+
+async fn refuses(app: &mut TestApp, plex: &mut Plex, status: &str) {
+    keys(app, "J");
+    assert_eq!(playlist_keys(app), ["t0", "t1", "t2"]);
+    assert!(app.status.contains(status), "{}", app.status);
+    assert!(sent(plex).is_empty());
+}
+
+#[tokio::test]
+async fn j_is_refused_on_a_smart_playlist() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, true, 3);
+    refuses(&mut app, &mut plex, "smart playlist").await;
+}
+
+#[tokio::test]
+async fn j_is_refused_while_a_playlist_loads_into_the_queue() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    on_playlist(&mut app, 0);
+    app.handle_msg(enter());
+    let seq = resolve_seqs(&mut plex).pop().expect("a playlist request");
+    app.handle_msg(reply(
+        seq,
+        QueueOutcome::Streaming {
+            tracks: (0..3).map(track).collect(),
+            confirm: Confirm::Playlist { name: "x".into() },
+            load_id: seq,
+            total: 500,
+        },
+    ));
+    open_playlist(&mut app, false, 3);
+    sent(&mut plex);
+    refuses(&mut app, &mut plex, "still loading").await;
+}
+
+#[tokio::test]
+async fn j_is_refused_while_the_track_list_is_filtered() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 3);
+    app.playlists.tracks.filter.text = "Starfall".into();
+    app.playlists.tracks.filter.apply(3, |_| true);
+    refuses(&mut app, &mut plex, "clear the filter").await;
+}
+
+#[tokio::test]
+async fn j_is_refused_in_visual_mode() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 3);
+    keys(&mut app, "v");
+    refuses(&mut app, &mut plex, "leave visual mode").await;
+}
+
+#[tokio::test]
+async fn a_due_timer_leaves_the_move_pending_while_another_edit_runs() {
+    let (mut app, mut plex, mut msgs) = app_with_msgs().await;
+    open_playlist(&mut app, false, 4);
+    run_cmd(&mut app, "rename Night Out");
+    keys(&mut app, "J");
+    let due = when_due(&mut msgs).await;
+    app.handle_msg(due);
+    let sent = edits(&mut plex);
+    assert!(matches!(&sent[..], [PlaylistEdit::Rename { .. }]), "{sent:?}");
+    app.handle_msg(Msg::PlaylistEdited(EditReply::Renamed {
+        id: "p1".into(),
+        title: "Night Out".into(),
+        outcome: Change::Done,
+    }));
+    assert_eq!(moves(edits(&mut plex)), [move_of("i0", Some("i1"))]);
+}
+
+#[tokio::test]
+async fn a_move_made_during_a_save_is_sent_when_the_save_ends() {
+    let (mut app, mut plex, mut msgs) = app_with_msgs().await;
+    open_playlist(&mut app, false, 4);
+    app.queue.items = (0..2).map(track).collect();
+    run_cmd(&mut app, "save Later");
+    keys(&mut app, "J");
+    let due = when_due(&mut msgs).await;
+    app.handle_msg(due);
+    assert!(edits(&mut plex).is_empty(), "sent during the save");
+    app.handle_msg(Msg::PlaylistSaved(shmc::plex::SaveOutcome::Saved {
+        name: "Later".into(),
+        count: 2,
+        repeats_skipped: 0,
+    }));
+    assert_eq!(moves(edits(&mut plex)), [move_of("i0", Some("i1"))]);
+}
+
+#[tokio::test]
+async fn d_right_after_a_move_is_sent_once_the_move_is_saved() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 4);
+    keys(&mut app, "J");
+    keys(&mut app, "d");
+    assert_eq!(moves(edits(&mut plex)), [move_of("i0", Some("i1"))]);
+    app.handle_msg(moved_reply(Change::Done));
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Remove { item_ids, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(item_ids, &["i0"]);
+}
+
+#[tokio::test]
+async fn a_reload_read_before_the_move_was_saved_is_read_again() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 3);
+    let old = app.playlists.tracks.items.clone();
+    keys(&mut app, "J");
+    app.handle_msg(Msg::PlaylistMoveDue { epoch: 1 });
+    sent(&mut plex);
+    app.handle_msg(Msg::PlaylistItemsLoaded { rating_key: "p1".into(), tracks: old });
+    assert_eq!(playlist_keys(&app), ["t1", "t0", "t2"], "the stale rows undid the move");
+    app.handle_msg(moved_reply(Change::Done));
+    let reloaded = last_sent(&mut plex, |c| match c {
+        PlexCmd::LoadPlaylistPreview { key, .. } => Some(key),
+        _ => None,
+    });
+    assert_eq!(reloaded.as_deref(), Some("p1"));
+}
+
+#[tokio::test]
+async fn a_move_drops_the_undo_of_a_removal() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 4);
+    app.handle_msg(removed(&["i1"], None));
+    keys(&mut app, "J");
+    app.handle_msg(Msg::PlaylistMoveDue { epoch: 1 });
+    app.handle_msg(moved_reply(Change::Done));
+    sent(&mut plex);
+    keys(&mut app, "u");
+    assert!(edits(&mut plex).is_empty(), "u put tracks back after a reorder");
+}
+
+#[tokio::test]
+async fn a_failed_move_shows_an_error_and_reloads_the_playlist() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 4);
+    keys(&mut app, "J");
+    keys(&mut app, "J");
+    app.handle_msg(Msg::PlaylistMoveDue { epoch: 2 });
+    assert_eq!(moves(edits(&mut plex)).len(), 1);
+    app.handle_msg(moved_reply(Change::Failed("Plex returned HTTP 500".into())));
+    assert!(app.status_error && app.status.contains("500"), "{}", app.status);
+    assert_eq!(app.playlists.list.items[0].updated_at, None);
+    let reload = last_sent(&mut plex, |c| match c {
+        PlexCmd::LoadPlaylistPreview { key, .. } => Some(key),
+        _ => None,
+    });
+    assert_eq!(reload.as_deref(), Some("p1"));
+}
+
+#[tokio::test]
+async fn quitting_sends_a_pending_move_and_returns() {
+    let (mut app, mut plex, mut msgs) = app_with_msgs().await;
+    open_playlist(&mut app, false, 4);
+    keys(&mut app, "J");
+    let started = std::time::Instant::now();
+    app.finish_playlist_edits(&mut msgs, Duration::from_millis(100));
+    assert_eq!(moves(edits(&mut plex)), [move_of("i0", Some("i1"))]);
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn quitting_during_a_save_sends_the_move_once_the_save_ends() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 4);
+    app.queue.items = (0..2).map(track).collect();
+    run_cmd(&mut app, "save Later");
+    keys(&mut app, "J");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    tx.send(Msg::PlaylistSaved(shmc::plex::SaveOutcome::Saved {
+        name: "Later".into(),
+        count: 2,
+        repeats_skipped: 0,
+    }))
+    .unwrap();
+    app.finish_playlist_edits(&mut rx, Duration::from_millis(300));
+    assert_eq!(moves(edits(&mut plex)), [move_of("i0", Some("i1"))]);
+}
+
+#[tokio::test]
+async fn j_at_the_last_row_of_a_capped_preview_moves_nothing() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    open_playlist(&mut app, false, 3);
+    app.playlists.tracks_total = Some(40);
+    app.playlists.tracks.state.select(Some(2));
+    keys(&mut app, "J");
+    assert_eq!(playlist_keys(&app), ["t0", "t1", "t2"]);
+    assert!(app.status.contains("only the first 3 tracks"), "{}", app.status);
+    assert!(sent(&mut plex).is_empty());
+}

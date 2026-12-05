@@ -28,6 +28,7 @@ mod keys;
 mod layout;
 mod leveling;
 mod playlist_edit;
+mod playlist_move;
 mod queue;
 mod queue_requests;
 mod queue_scroll;
@@ -162,6 +163,18 @@ async fn new_app_with_ui_and_keys(
     ui: UiConfig,
     keys: &KeyTable,
 ) -> (TestApp, tokio::sync::mpsc::UnboundedReceiver<PlexCmd>) {
+    let (app, plex_rx, _msg_rx) = new_app_with_msgs(ui, keys).await;
+    (app, plex_rx)
+}
+
+async fn new_app_with_msgs(
+    ui: UiConfig,
+    keys: &KeyTable,
+) -> (
+    TestApp,
+    tokio::sync::mpsc::UnboundedReceiver<PlexCmd>,
+    tokio::sync::mpsc::UnboundedReceiver<Msg>,
+) {
     let guard = TAB_TEST_LOCK.lock().await;
     let cfg = MpvConfig {
         path: "mpv".into(),
@@ -171,7 +184,7 @@ async fn new_app_with_ui_and_keys(
     };
     let (mpv_handle, mpv_events) = mpv::spawn(&cfg).await.expect("spawn mpv");
     let (plex_tx, plex_rx) = unbounded_channel();
-    let (msg_tx, _msg_rx) = unbounded_channel();
+    let (msg_tx, msg_rx) = unbounded_channel();
     let app = App::new(
         "http://127.0.0.1:1".into(),
         "TOK".into(),
@@ -185,7 +198,7 @@ async fn new_app_with_ui_and_keys(
         ui,
         keys,
     );
-    (TestApp { app, _mpv_events: mpv_events, _guard: guard }, plex_rx)
+    (TestApp { app, _mpv_events: mpv_events, _guard: guard }, plex_rx, msg_rx)
 }
 
 fn key(c: char) -> Msg {

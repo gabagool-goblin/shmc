@@ -215,6 +215,10 @@ impl App {
                         self.exec(Act::RemoveFromQueue);
                         return;
                     }
+                    Some(Act::MoveQueueUp | Act::MoveQueueDown) => {
+                        self.transient("leave visual mode (Esc) to reorder".into());
+                        return;
+                    }
                     Some(Act::AddToQueue) => {
                         self.queue_visual_range(QueueAction::Append);
                         return;
@@ -618,7 +622,12 @@ impl App {
     }
 
     fn exec(&mut self, act: Act) {
-        if self.tab == Tab::Playlists && matches!(act, Act::RemoveFromQueue | Act::UndoRemove) {
+        if self.tab == Tab::Playlists
+            && matches!(
+                act,
+                Act::RemoveFromQueue | Act::UndoRemove | Act::MoveQueueUp | Act::MoveQueueDown
+            )
+        {
             self.playlist_track_act(act);
             return;
         }

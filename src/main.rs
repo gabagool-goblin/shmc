@@ -814,6 +814,7 @@ fn ui_loop(
         }
     }
     app.finish_reporting();
+    app.finish_playlist_edits(&mut started.msg_rx, std::time::Duration::from_secs(2));
     if let Some(path) = &queue_file {
         app.save_queue(path);
     }

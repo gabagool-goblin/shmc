@@ -1,6 +1,7 @@
 //! Editing Plex playlists: the `:add` picker and the replies to changes.
 
 use super::input::has_ctrl_or_alt;
+use super::playlist_move::Moves;
 use super::playlist_remove::Undo;
 use super::{App, ListRef, PlexCmd};
 use crate::plex::playlist_edit::{AddOutcome, EditReply, PlaylistEdit};
@@ -11,7 +12,7 @@ use crate::ui::theme;
 use crossterm::event::{KeyCode, KeyEvent};
 use std::time::{Duration, Instant};
 
-const BUSY: &str = "a playlist change is still running";
+pub(super) const BUSY: &str = "a playlist change is still running";
 
 #[derive(Default)]
 pub(super) struct PlaylistEditor {
@@ -20,6 +21,7 @@ pub(super) struct PlaylistEditor {
     pub(super) busy: bool,
     pub(super) undo: Option<Undo>,
     kept_row: Option<(String, usize)>,
+    pub(super) moves: Moves,
 }
 
 /// Row 0 of the picker is the new-playlist row; `cursor` counts it.
@@ -105,8 +107,16 @@ impl App {
         self.highlighted_track().map(|(key, _, _)| vec![key]).unwrap_or_default()
     }
 
+    pub(super) fn edit_running(&self) -> bool {
+        self.playlist_edit.busy || self.saving
+    }
+
+    /// Sends a pending move first, so edits reach Plex in order; one edit may wait behind it.
     pub(super) fn edit_busy(&mut self) -> bool {
-        let busy = self.playlist_edit.busy || self.saving;
+        self.send_pending_move();
+        let m = &self.playlist_edit.moves;
+        let waits = m.in_flight.is_some() && m.queued.is_none();
+        let busy = self.saving || (self.playlist_edit.busy && !waits);
         if busy {
             self.transient_err(BUSY.into());
         }
@@ -252,9 +262,17 @@ impl App {
     }
 
     pub(super) fn send_edit(&mut self, edit: PlaylistEdit, msg: &str) {
+        if self.playlist_edit.moves.in_flight.is_some() {
+            self.playlist_edit.moves.queued = Some(edit);
+        } else {
+            self.dispatch_edit(edit);
+        }
+        self.transient(msg.into());
+    }
+
+    pub(super) fn dispatch_edit(&mut self, edit: PlaylistEdit) {
         self.playlist_edit.busy = true;
         let _ = self.plex.tx.send(PlexCmd::EditPlaylist(edit));
-        self.transient(msg.into());
     }
 
     /// True while the picker is open, which takes every key.
@@ -354,10 +372,14 @@ impl App {
             EditReply::Added { id, name, outcome } => self.added(id, name, outcome),
             EditReply::Removed { id, name, outcome } => self.removed(id, name, outcome),
             EditReply::Restored { id, name, outcome } => self.restored(id, name, outcome),
-            EditReply::Moved { .. } => {}
+            EditReply::Moved { id, name, outcome } => self.moved(id, name, outcome),
             EditReply::Renamed { id, title, outcome } => self.renamed(id, title, outcome),
             EditReply::Deleted { id, name, outcome } => self.deleted(id, name, outcome),
         }
+        if let Some(edit) = self.playlist_edit.moves.queued.take() {
+            self.dispatch_edit(edit);
+        }
+        self.send_pending_move();
     }
 
     fn added(&mut self, id: String, name: String, outcome: AddOutcome) {
