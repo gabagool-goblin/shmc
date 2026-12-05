@@ -29,10 +29,11 @@ fn restore_items(rows: &[Track], removed: &HashSet<&str>) -> Option<Vec<RestoreI
 
 impl App {
     pub(super) fn playlist_track_act(&mut self, act: Act) {
-        if act == Act::UndoRemove {
-            self.put_back_removal();
-        } else {
-            self.remove_from_playlist();
+        match act {
+            Act::UndoRemove => self.put_back_removal(),
+            Act::MoveQueueUp => self.move_playlist_track(-1),
+            Act::MoveQueueDown => self.move_playlist_track(1),
+            _ => self.remove_from_playlist(),
         }
     }
 

@@ -35,6 +35,7 @@ Compact layout with the `gruvbox-dark` theme and track details below the cover:
 ### Plex
 - View track ratings and optionally update them on Plex.
 - Optionally report playback to Plex, including play counts and last played dates.
+- Edit playlists: add, remove and reorder tracks, rename and delete.
 
 ### Radio and sonic analysis (Plex Pass)
 - Track and artist radio that keeps going as you listen.

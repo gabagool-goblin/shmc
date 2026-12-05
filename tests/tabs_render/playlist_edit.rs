@@ -5,9 +5,9 @@ use shmc::plex::playlist_edit::{
 };
 use shmc::ui::app::BrowserCol;
 
-type Plex = tokio::sync::mpsc::UnboundedReceiver<PlexCmd>;
+pub(super) type Plex = tokio::sync::mpsc::UnboundedReceiver<PlexCmd>;
 
-fn edits(plex: &mut Plex) -> Vec<PlaylistEdit> {
+pub(super) fn edits(plex: &mut Plex) -> Vec<PlaylistEdit> {
     sent(plex)
         .into_iter()
         .filter_map(|c| match c {
@@ -249,7 +249,7 @@ async fn picker_shows_its_own_errors_in_the_prompt_line() {
     }
 }
 
-fn open_playlist(app: &mut App, smart: bool, n: usize) {
+pub(super) fn open_playlist(app: &mut App, smart: bool, n: usize) {
     app.tab = Tab::Playlists;
     app.playlists.list.items =
         vec![Playlist { smart, ..listed_playlist("p1", "Road Trip", n as u32) }];
@@ -262,7 +262,7 @@ fn open_playlist(app: &mut App, smart: bool, n: usize) {
     app.playlists.tracks.state.select(Some(0));
 }
 
-fn removed(ids: &[&str], error: Option<&str>) -> Msg {
+pub(super) fn removed(ids: &[&str], error: Option<&str>) -> Msg {
     Msg::PlaylistEdited(EditReply::Removed {
         id: "p1".into(),
         name: "Road Trip".into(),
@@ -273,7 +273,7 @@ fn removed(ids: &[&str], error: Option<&str>) -> Msg {
     })
 }
 
-fn playlist_keys(app: &App) -> Vec<String> {
+pub(super) fn playlist_keys(app: &App) -> Vec<String> {
     app.playlists.tracks.items.iter().map(|t| t.rating_key.clone()).collect()
 }
 

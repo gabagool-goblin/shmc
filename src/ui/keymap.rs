@@ -276,6 +276,8 @@ pub const BINDINGS: &[Binding] = &[
     Binding { ctx: KeyCtx::Playlists, keys: &["v"], act: Act::VisualMode, desc: "select tracks (visual mode)" },
     Binding { ctx: KeyCtx::Playlists, keys: &["d"], act: Act::RemoveFromQueue, desc: "remove from the playlist" },
     Binding { ctx: KeyCtx::Playlists, keys: &["u"], act: Act::UndoRemove, desc: "undo the last removal" },
+    Binding { ctx: KeyCtx::Playlists, keys: &["J"], act: Act::MoveQueueDown, desc: "move track down in the playlist" },
+    Binding { ctx: KeyCtx::Playlists, keys: &["K"], act: Act::MoveQueueUp, desc: "move track up in the playlist" },
     Binding { ctx: KeyCtx::Playlists, keys: &["m"], act: Act::Similar, desc: "sonically similar tracks" },
     Binding { ctx: KeyCtx::Playlists, keys: &["s"], act: Act::Radio, desc: "track radio" },
     Binding { ctx: KeyCtx::Playlists, keys: &["w"], act: Act::AddStop, desc: "add to a Sonic Adventure" },

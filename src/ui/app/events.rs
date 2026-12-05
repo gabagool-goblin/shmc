@@ -137,6 +137,7 @@ impl App {
             Msg::PlaylistSaved(outcome) => {
                 use crate::plex::SaveOutcome;
                 self.saving = false;
+                self.send_pending_move();
                 let reload = match outcome {
                     SaveOutcome::Saved { name, count, repeats_skipped } => {
                         tracing::info!(count, repeats_skipped, "saved the queue as a playlist");
@@ -176,8 +177,11 @@ impl App {
                 }
             }
             Msg::PlaylistEdited(reply) => self.playlist_edited(reply),
+            Msg::PlaylistMoveDue { epoch } => self.move_due(epoch),
             Msg::PlaylistItemsLoaded { rating_key, tracks } => {
-                if self.playlists.tracks_for.as_deref() == Some(rating_key.as_str()) {
+                if self.playlists.tracks_for.as_deref() == Some(rating_key.as_str())
+                    && !self.reload_held(&rating_key)
+                {
                     self.playlists.preview_cache.insert(rating_key.clone(), tracks.clone());
                     self.playlists.tracks.items = tracks;
                     self.drop_visual(ListRef::PlItems);

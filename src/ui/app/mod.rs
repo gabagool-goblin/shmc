@@ -28,6 +28,7 @@ mod mpris;
 mod nav;
 mod playlist_edit;
 mod playlist_manage;
+mod playlist_move;
 mod playlist_remove;
 mod plex_worker;
 mod queue;
@@ -210,6 +211,9 @@ pub enum Msg {
     },
     PreviewFailed {
         key: String,
+    },
+    PlaylistMoveDue {
+        epoch: u64,
     },
     PreviewPlaylist {
         key: String,

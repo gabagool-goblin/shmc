@@ -122,6 +122,7 @@ The Discover tab has four groups, and the highlighted entry shows on the right.
 | `i` | Insert after the playing track |
 | `b` | Open the playlist track or Search result in Browser |
 | `d`, `u` | Playlists tab: remove from the open playlist, or undo the last removal |
+| `J`, `K` | Playlists tab: move the highlighted track down or up in the open playlist |
 | `Esc`, `Backspace` | Browser: go back one column; from artists, return to Queue |
 | `Esc` | Search: go back a step |
 
@@ -166,7 +167,7 @@ Press `:` to open the command line.
 
 `:add` adds the highlighted track, or the `v` range, to a playlist. Without a name it opens a picker: type to filter, `Enter` adds and `Esc` cancels. Its first row creates a new playlist, named by what you typed or by a name it asks for. With a name, `:add` takes an exact match in any case and offers to create the playlist if there is none. Tracks the playlist already has are skipped, and smart playlists can't be added to. Editing a playlist never changes the queue and doesn't need `plex.allow_writes`.
 
-In the Playlists tab, `d` removes the highlighted track, or the `v` range, from the open playlist, and `u` undoes the last removal, putting the tracks back where they were. Neither works on a smart playlist or while a playlist is loading into the queue. `:rename` and `:delete` act on the highlighted playlist, or on the open one while its tracks have focus; smart playlists can be renamed and deleted.
+In the Playlists tab, `d` removes the highlighted track, or the `v` range, from the open playlist, and `u` undoes the last removal, putting the tracks back where they were. `J` and `K` move the highlighted track down and up; shmc saves the new order once you stop pressing. None of them work on a smart playlist or while a playlist is loading into the queue. `:rename` and `:delete` act on the highlighted playlist, or on the open one while its tracks have focus; smart playlists can be renamed and deleted.
 
 ## Changing keys
 
@@ -239,7 +240,7 @@ If `[keys]` contains an invalid section, action, key name or duplicate binding w
 | `remove` | `d` | queue, playlists |
 | `undo` | `u` | queue, playlists |
 | `clear` | `D` | queue |
-| `move_track_down`, `move_track_up` | `J`, `K` | queue |
+| `move_track_down`, `move_track_up` | `J`, `K` | queue, playlists |
 | `show_in_browser` | `b` | queue, discover, playlists, search |
 | `search` | `/` | search |
 | `back` | `Esc`, `BSpace` (browser); `Esc` (queue, discover, playlists, search); `Esc`, `q` (help) | queue, discover, browser, playlists, search, help |
