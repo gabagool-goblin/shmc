@@ -336,7 +336,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     (":search", "go to Search tab and start typing"),
     (":help", "go to Help tab"),
     (":playing", "jump to the playing track"),
-    (":refresh", "reload Discover's shelves"),
+    (":refresh", "reload this tab from Plex"),
     (":clear", "clear the queue"),
     (":save NAME", "save the queue as a new Plex playlist"),
     (":add [NAME]", "add to a playlist: pick one, or NAME"),

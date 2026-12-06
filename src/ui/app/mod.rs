@@ -34,6 +34,7 @@ mod plex_worker;
 mod queue;
 mod radio;
 mod rating;
+mod refresh;
 pub mod reload;
 mod report;
 mod resume;
@@ -197,7 +198,10 @@ pub enum Msg {
         outcome: AdventureOutcome,
     },
     Discover(DiscoverMsg),
-    PlaylistsLoaded(Vec<crate::plex::Playlist>),
+    PlaylistsLoaded {
+        epoch: u64,
+        result: Result<Vec<crate::plex::Playlist>, String>,
+    },
     PlaylistSaved(crate::plex::SaveOutcome),
     PlaylistEdited(crate::plex::playlist_edit::EditReply),
     AddTracksResolved {
@@ -319,6 +323,13 @@ pub struct PlaylistsView {
     pub tracks_for: Option<String>,
     pub tracks_total: Option<usize>,
     pub preview_cache: HashMap<String, Vec<Track>>,
+    /// When the playlist list was last requested.
+    pub requested_at: Option<Instant>,
+    pub list_epoch: u64,
+    /// A list request is in flight.
+    pub loading: bool,
+    /// A list reply may have been read while an edit ran, so its counts can be off.
+    pub unsure: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,6 +347,10 @@ impl Default for PlaylistsView {
             tracks_for: None,
             tracks_total: None,
             preview_cache: HashMap::new(),
+            requested_at: None,
+            list_epoch: 0,
+            loading: false,
+            unsure: false,
         }
     }
 }

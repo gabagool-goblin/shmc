@@ -325,7 +325,6 @@ impl App {
         if self.tab == Tab::Search && t != Tab::Search {
             self.search.focused = false;
         }
-        // Leaving Search drops the way back, except for a visit to Help.
         if (self.tab == Tab::Search && !matches!(t, Tab::Search | Tab::Help))
             || (self.tab == Tab::Help && t != Tab::Search)
         {
@@ -346,10 +345,14 @@ impl App {
         }) {
             self.visual = None;
         }
+        let was = self.tab;
         self.tab = t;
         self.pending_goto = None;
         if t == Tab::Discover {
             self.open_discover();
+        }
+        if t == Tab::Playlists && was != Tab::Playlists {
+            self.open_playlists();
         }
         if t == Tab::Queue {
             self.follow_queue();
@@ -402,7 +405,6 @@ impl App {
             }
             Tab::Discover => self.discover_column_left(),
             Tab::Playlists if self.playlists.focus == PlaylistsCol::Items => {
-                // going back to the playlist list clears its track filter
                 self.playlists.tracks.filter.clear();
                 self.playlists.focus = PlaylistsCol::List;
             }

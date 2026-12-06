@@ -34,6 +34,7 @@ mod queue_requests;
 mod queue_scroll;
 mod radio;
 mod rating;
+mod refresh;
 mod reload;
 mod report;
 mod restore;
@@ -191,7 +192,7 @@ async fn new_app_with_msgs(
         PlexHandle { tx: plex_tx },
         mpv_handle,
         63.0,
-        None,   // no image picker -> art placeholder path
+        None,   // no image picker
         false,  // art disabled
         [0, 0], // no art size cap
         msg_tx,
@@ -262,8 +263,6 @@ fn run_cmd(app: &mut App, cmd: &str) {
     }
     app.handle_msg(enter());
 }
-
-// request order for queue changes
 
 /// Sequence numbers of the queue requests the UI sent, oldest first.
 fn resolve_seqs(plex: &mut tokio::sync::mpsc::UnboundedReceiver<PlexCmd>) -> Vec<u64> {

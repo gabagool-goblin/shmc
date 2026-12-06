@@ -19,7 +19,10 @@ pub enum PlexCmd {
     LoadAlbums(String),
     LoadTracks(String),
     Search(String),
-    LoadPlaylists,
+    /// Replies once with `Msg::PlaylistsLoaded`, never `Msg::Error`.
+    LoadPlaylists {
+        epoch: u64,
+    },
     /// Creates a new playlist; never edits or deletes one.
     SavePlaylist {
         name: String,
@@ -187,14 +190,13 @@ pub fn spawn_plex_worker(
                             let _ = tx.send(Msg::Error(format!("searching: {e:#}")));
                         }
                     },
-                    PlexCmd::LoadPlaylists => match client.playlists().await {
-                        Ok(list) => {
-                            let _ = tx.send(Msg::PlaylistsLoaded(list));
-                        }
-                        Err(e) => {
-                            let _ = tx.send(Msg::Error(format!("loading playlists: {e:#}")));
-                        }
-                    },
+                    PlexCmd::LoadPlaylists { epoch } => {
+                        let result = client
+                            .playlists()
+                            .await
+                            .map_err(|e| format!("loading playlists: {e:#}"));
+                        let _ = tx.send(Msg::PlaylistsLoaded { epoch, result });
+                    }
                     PlexCmd::SavePlaylist { name, keys } => {
                         let outcome = client.save_playlist(&name, &keys).await;
                         let _ = tx.send(Msg::PlaylistSaved(outcome));

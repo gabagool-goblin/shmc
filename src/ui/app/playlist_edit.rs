@@ -20,7 +20,7 @@ pub(super) struct PlaylistEditor {
     question: Option<Question>,
     pub(super) busy: bool,
     pub(super) undo: Option<Undo>,
-    kept_row: Option<(String, usize)>,
+    kept_row: Option<(String, usize, Option<String>)>,
     pub(super) moves: Moves,
     add_epoch: u64,
     adding: Option<PendingAdd>,
@@ -166,16 +166,24 @@ impl App {
         self.playlist_edit.adding.is_some()
     }
 
+    pub(super) fn edit_in_flight(&self) -> bool {
+        self.playlist_edit.busy || self.playlist_edit.moves.in_flight.is_some()
+    }
+
     pub(super) fn edit_running(&self) -> bool {
         self.playlist_edit.busy || self.saving
+    }
+
+    pub(super) fn edit_blocked(&self) -> bool {
+        let m = &self.playlist_edit.moves;
+        let waits = m.in_flight.is_some() && m.queued.is_none();
+        self.saving || self.add_reading() || (self.playlist_edit.busy && !waits)
     }
 
     /// Sends a pending move first, so edits reach Plex in order; one edit may wait behind it.
     pub(super) fn edit_busy(&mut self) -> bool {
         self.send_pending_move();
-        let m = &self.playlist_edit.moves;
-        let waits = m.in_flight.is_some() && m.queued.is_none();
-        let busy = self.saving || self.add_reading() || (self.playlist_edit.busy && !waits);
+        let busy = self.edit_blocked();
         if busy {
             self.transient_err(BUSY.into());
         }
@@ -348,7 +356,7 @@ impl App {
         reading: Option<(u64, AddKind)>,
     ) {
         if self.playlists.list.items.is_empty() {
-            let _ = self.plex.tx.send(PlexCmd::LoadPlaylists);
+            self.request_playlists();
         }
         self.pending_playlist = None;
         self.pending_clear = None;
@@ -479,6 +487,7 @@ impl App {
 
     pub(super) fn dispatch_edit(&mut self, edit: PlaylistEdit) {
         self.playlist_edit.busy = true;
+        self.playlists.unsure |= self.playlists.loading;
         let _ = self.plex.tx.send(PlexCmd::EditPlaylist(edit));
     }
 
@@ -542,6 +551,24 @@ impl App {
         let text = self.playlist_edit.picker.as_ref().map(|p| p.text.clone()).unwrap_or_default();
         let first = self.first_row(&text);
         self.picker_mut(|p| p.cursor = first);
+    }
+
+    /// The highlighted playlist's key, so a list reload can keep the cursor on it.
+    pub(super) fn picked_playlist(&self) -> Option<String> {
+        let p = self.playlist_edit.picker.as_ref().filter(|p| !p.naming && p.cursor > 0)?;
+        let (matches, _) = self.picker_matches(&p.text);
+        Some(matches.get(p.cursor - 1)?.rating_key.clone())
+    }
+
+    /// Moves the cursor to the playlist `picked` named before a reload, else to the first row.
+    pub(super) fn repick_playlist(&mut self, picked: Option<String>) {
+        let Some(key) = picked else { return };
+        let text = self.playlist_edit.picker.as_ref().map(|p| p.text.clone()).unwrap_or_default();
+        let row = self.picker_matches(&text).0.iter().position(|m| m.rating_key == key);
+        match row {
+            Some(i) => self.picker_mut(|p| p.cursor = i + 1),
+            None => self.picker_reset_cursor(),
+        }
     }
 
     fn picker_enter(&mut self) {
@@ -622,22 +649,44 @@ impl App {
             p.item_count = Some(p.item_count.unwrap_or(0) + added as u32);
             p.updated_at = Some(now_secs());
         }
+        self.reload_playlists_after_edit();
         self.refresh_playlist_preview(id);
     }
 
+    /// Reloads an open playlist after an edit; the cursor stays on its row.
     pub(super) fn refresh_playlist_preview(&mut self, id: &str) {
+        self.reload_open_playlist(id, false);
+    }
+
+    /// With `by_item`, the cursor follows the highlighted track's item id when it is still there.
+    pub(super) fn reload_open_playlist(&mut self, id: &str, by_item: bool) {
         self.playlists.preview_cache.remove(id);
         if self.playlists.tracks_for.as_deref() == Some(id) {
-            let row = self.playlists.tracks.state.selected().unwrap_or(0);
-            self.playlist_edit.kept_row = Some((id.to_string(), row));
+            let tracks = &self.playlists.tracks;
+            let row = tracks.state.selected().unwrap_or(0);
+            let item = by_item
+                .then(|| {
+                    let real = tracks.filter.real(row, tracks.items.len());
+                    tracks.items.get(real)?.playlist_item_id.clone()
+                })
+                .flatten();
+            self.playlist_edit.kept_row = Some((id.to_string(), row, item));
             self.load_playlist_preview(id.to_string());
         }
     }
 
-    /// Row 0 for a newly opened playlist; the same row after a reload that followed an edit.
+    /// Row 0 for a newly opened playlist; after a reload, the kept item, else the same row.
     pub(super) fn first_track_row(&mut self, key: &str) -> Option<usize> {
-        let kept = self.playlist_edit.kept_row.take().filter(|(k, _)| k == key);
+        let kept = self.playlist_edit.kept_row.take().filter(|(k, ..)| k == key);
         let visible = self.vis_len(ListRef::PlItems);
-        (visible > 0).then(|| kept.map_or(0, |(_, row)| row.min(visible - 1)))
+        let by_item = kept.as_ref().and_then(|(_, _, item)| {
+            let tracks = &self.playlists.tracks;
+            let item = item.as_ref()?;
+            let real =
+                tracks.items.iter().position(|t| t.playlist_item_id.as_ref() == Some(item))?;
+            tracks.filter.cursor_of(real)
+        });
+        (visible > 0)
+            .then(|| by_item.unwrap_or_else(|| kept.map_or(0, |(_, row, _)| row.min(visible - 1))))
     }
 }

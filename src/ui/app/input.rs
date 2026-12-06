@@ -539,7 +539,7 @@ impl App {
                     self.transient("nothing playing".into());
                 }
             }
-            Command::Refresh => self.refresh_discover(),
+            Command::Refresh => self.refresh_tab(),
             Command::Tab(Tab::Search) => self.exec(Act::StartSearch),
             Command::Tab(t) => self.goto_tab(t),
             Command::Unknown(raw) => {
