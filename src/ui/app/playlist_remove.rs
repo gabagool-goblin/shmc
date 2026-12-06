@@ -122,6 +122,7 @@ impl App {
             p.item_count = p.item_count.map(|c| c.saturating_sub(n as u32));
             p.updated_at = Some(now_secs());
         }
+        self.reload_playlists_after_edit();
         let can_undo = items.is_some();
         if let Some(items) = items {
             self.playlist_edit.undo = Some(Undo { playlist: id, name: name.clone(), items });

@@ -1,7 +1,7 @@
 //! Renaming and deleting a playlist from the Playlists tab.
 
 use super::playlist_edit::{plural, Ask};
-use super::{App, ListRef, PlaylistsCol, PlexCmd, Tab};
+use super::{App, ListRef, PlaylistsCol, Tab};
 use crate::plex::playlist_edit::{Change, PlaylistEdit};
 
 struct Target {
@@ -75,19 +75,14 @@ impl App {
 
     fn playlist_gone(&mut self, name: &str) {
         self.transient_err(format!("\"{name}\" is no longer on the server"));
-        let _ = self.plex.tx.send(PlexCmd::LoadPlaylists);
+        self.request_playlists();
     }
 
-    fn settle_playlist_list(&mut self, keep: Option<String>) {
-        let cursor = self.playlists.list.state.selected();
+    fn settle_playlist_list(&mut self, key: Option<String>) {
+        let kept = self.playlists.list.keep_key(key);
         self.playlists.list.items.sort_by_key(|p| p.title.to_lowercase());
         self.refilter(ListRef::PlList);
-        let real =
-            keep.and_then(|k| self.playlists.list.items.iter().position(|p| p.rating_key == k));
-        let visible = self.vis_len(ListRef::PlList);
-        let clamped = cursor.map(|c| c.min(visible.saturating_sub(1)));
-        let at = real.and_then(|r| self.playlists.list.filter.cursor_of(r)).or(clamped);
-        self.playlists.list.state.select(at.filter(|_| visible > 0));
+        self.playlists.list.settle(kept, |p| &p.rating_key);
     }
 
     pub(super) fn renamed(&mut self, id: String, title: String, outcome: Change) {
@@ -100,6 +95,7 @@ impl App {
                     p.title = title.clone();
                 }
                 self.settle_playlist_list(keep);
+                self.reload_playlists_after_edit();
                 self.transient(format!("renamed to \"{title}\""));
             }
             Change::Missing => self.playlist_gone(&old),
@@ -130,6 +126,7 @@ impl App {
             self.playlists.focus = PlaylistsCol::List;
         }
         self.settle_playlist_list(keep);
+        self.reload_playlists_after_edit();
         self.transient(format!("deleted \"{name}\""));
     }
 }

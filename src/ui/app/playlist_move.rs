@@ -129,6 +129,7 @@ impl App {
                 if let Some(p) = self.playlists.list.items.iter_mut().find(|p| p.rating_key == id) {
                     p.updated_at = Some(now_secs());
                 }
+                self.reload_playlists_after_edit();
                 let m = &mut self.playlist_edit.moves;
                 let more = m.pending.as_ref().is_some_and(|p| p.id == id);
                 if !more && m.reload.as_deref() == Some(id.as_str()) {

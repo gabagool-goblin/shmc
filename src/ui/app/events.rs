@@ -1,6 +1,6 @@
 use super::leveling::is_full;
 use super::{
-    sort_albums, App, BrowserCol, ListKind, ListRef, Msg, PlaylistsCol, PlexCmd, SearchDetail, Tab,
+    App, BrowserCol, ListKind, ListRef, Msg, PlaylistsCol, PlexCmd, SearchDetail, Tab,
     FAILED_STREAK_LIMIT,
 };
 use crate::config::RatingStyle;
@@ -43,45 +43,9 @@ impl App {
                     self.art.prepared_rect = None;
                 }
             }
-            Msg::ArtistsLoaded(artists) => {
-                self.browser.artists.items = artists;
-                self.refilter(ListRef::BArtists);
-                self.browser.artists.state.select(if self.browser.artists.items.is_empty() {
-                    None
-                } else {
-                    Some(0)
-                });
-            }
-            Msg::AlbumsLoaded { artist_key, albums } => {
-                if self.browser.albums_for.as_deref() == Some(artist_key.as_str()) {
-                    self.browser.albums.items = albums;
-                    sort_albums(&mut self.browser.albums.items, &self.ui.album_sort);
-                    self.browser.albums.state.select(if self.browser.albums.items.is_empty() {
-                        None
-                    } else {
-                        Some(0)
-                    });
-                    self.browser.tracks.items.clear();
-                    self.drop_visual(ListRef::BTracks);
-                    self.browser.tracks.state.select(None);
-                    self.browser.tracks_for = None;
-                    self.refilter(ListRef::BAlbums);
-                    self.continue_goto_artist(&artist_key);
-                }
-            }
-            Msg::TracksLoaded { album_key, tracks } => {
-                if self.browser.tracks_for.as_deref() == Some(album_key.as_str()) {
-                    self.browser.tracks.items = tracks;
-                    self.drop_visual(ListRef::BTracks);
-                    self.browser.tracks.state.select(if self.browser.tracks.items.is_empty() {
-                        None
-                    } else {
-                        Some(0)
-                    });
-                    self.refilter(ListRef::BTracks);
-                    self.continue_goto_album(&album_key);
-                }
-            }
+            Msg::ArtistsLoaded(artists) => self.artists_loaded(artists),
+            Msg::AlbumsLoaded { artist_key, albums } => self.albums_loaded(artist_key, albums),
+            Msg::TracksLoaded { album_key, tracks } => self.tracks_loaded(album_key, tracks),
             Msg::SearchResults { query, hits } => {
                 if query == self.search.last_query {
                     self.search.hits = hits;
@@ -120,20 +84,7 @@ impl App {
             Msg::AdventureBuilt { key, outcome } => self.adventure_built(key, outcome),
             Msg::RadioLoaded { key, label, outcome } => self.radio_loaded(key, label, outcome),
             Msg::Discover(msg) => self.discover_msg(msg),
-            Msg::PlaylistsLoaded(list) => {
-                self.playlists.list.items = list;
-                self.playlists.preview_cache.clear();
-                self.playlists.tracks_for = None;
-                self.playlists.tracks_total = None;
-                self.playlists.tracks.items.clear();
-                self.drop_visual(ListRef::PlItems);
-                self.refilter(ListRef::PlList);
-                self.playlists.list.state.select(if self.playlists.list.items.is_empty() {
-                    None
-                } else {
-                    Some(0)
-                });
-            }
+            Msg::PlaylistsLoaded { epoch, result } => self.playlists_loaded(epoch, result),
             Msg::PlaylistSaved(outcome) => {
                 use crate::plex::SaveOutcome;
                 self.saving = false;
@@ -173,7 +124,7 @@ impl App {
                     }
                 };
                 if reload {
-                    let _ = self.plex.tx.send(PlexCmd::LoadPlaylists);
+                    self.request_playlists();
                 }
             }
             Msg::PlaylistEdited(reply) => self.playlist_edited(reply),

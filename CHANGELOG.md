@@ -14,6 +14,7 @@ All notable changes to shmc are documented here. The format follows
 ### Changed
 
 - `:save` needs `plex.allow_writes`.
+- `:refresh` reloads the tab it is run on: Discover, the library in Browser or the playlists, with the cursor kept where it was; opening the Playlists tab also reloads a playlist list more than 5 minutes old.
 
 ### Fixed
 

@@ -528,7 +528,6 @@ async fn start(cfg: config::Config, client_id: Option<String>) -> Result<Started
         client_id,
     );
     let _ = plex_tx.send(ui::app::PlexCmd::LoadArtists);
-    let _ = plex_tx.send(ui::app::PlexCmd::LoadPlaylists);
 
     let cava = if cfg.cava.enabled && cfg.ui.visualizer_pct > 0 {
         let (control, mut events) = playback::cava::controller(cfg.cava.clone());
@@ -711,6 +710,7 @@ fn ui_loop(
         &cfg.keys,
     );
     app.allow_writes = cfg.plex.allow_writes;
+    app.request_playlists();
     app.set_leveling(cfg.mpv.leveling(), cfg.mpv.preamp_db());
     app.reporter = started.reporter.as_ref().map(|r| r.sender());
     app.mpris.tx = started.mpris.clone();

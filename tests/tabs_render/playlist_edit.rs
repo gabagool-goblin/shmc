@@ -643,7 +643,7 @@ async fn a_playlist_gone_from_the_server_reloads_the_list() {
     on_playlist(&mut app, 1);
     app.handle_msg(renamed_reply("p1", "New", Change::Missing));
     assert!(app.status.contains("no longer on the server"), "{}", app.status);
-    assert!(sent(&mut plex).iter().any(|c| matches!(c, PlexCmd::LoadPlaylists)));
+    assert!(sent(&mut plex).iter().any(|c| matches!(c, PlexCmd::LoadPlaylists { .. })));
     assert_eq!(app.playlists.list.items[1].title, "Night Mix 01");
 }
 
@@ -832,4 +832,70 @@ async fn picker_title_names_the_album_and_shortens_it_to_fit() {
         let after: String = line.chars().skip(x as usize).collect();
         assert!(after.contains(['╮', '┐', '╗']), "{w}x{h}: the title runs past the corner");
     }
+}
+
+fn list_reply(app: &App, list: Vec<Playlist>) -> Msg {
+    Msg::PlaylistsLoaded { epoch: app.playlists.list_epoch, result: Ok(list) }
+}
+
+#[tokio::test]
+async fn a_list_reload_keeps_the_picker_on_the_same_playlist() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    queue_with_cursor(&mut app, 3, 0);
+    run_cmd(&mut app, "add");
+    app.handle_msg(key_code(KeyCode::Down));
+    app.handle_msg(key_code(KeyCode::Down));
+    assert_eq!(labels(&app)[2], "Road Trip");
+    app.request_playlists();
+    let reply = list_reply(
+        &app,
+        vec![
+            listed_playlist("p1", "Road Trip", 3),
+            listed_playlist("p2", "Night Drive", 5),
+            listed_playlist("p4", "Alpha", 1),
+        ],
+    );
+    app.handle_msg(reply);
+    assert_eq!(labels(&app)[1..], ["Alpha", "Night Drive", "Road Trip"]);
+    app.handle_msg(enter());
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Add { id, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(id, "p1");
+}
+
+#[tokio::test]
+async fn a_list_reload_without_the_picked_playlist_moves_the_picker_to_the_first_row() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    queue_with_cursor(&mut app, 3, 0);
+    run_cmd(&mut app, "add");
+    app.handle_msg(key_code(KeyCode::Down));
+    app.handle_msg(key_code(KeyCode::Down));
+    app.request_playlists();
+    let reply = list_reply(&app, vec![listed_playlist("p2", "Night Drive", 5)]);
+    app.handle_msg(reply);
+    assert_eq!(app.playlist_picker().unwrap().cursor, 1);
+    app.handle_msg(enter());
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Add { id, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(id, "p2");
+}
+
+#[tokio::test]
+async fn a_list_read_while_an_add_runs_is_requested_again_after_the_add() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    queue_with_cursor(&mut app, 3, 0);
+    app.request_playlists();
+    run_cmd(&mut app, "add Road Trip");
+    assert_eq!(edits(&mut plex).len(), 1);
+    let reply = list_reply(&app, vec![listed_playlist("p1", "Road Trip", 6)]);
+    app.handle_msg(reply);
+    app.handle_msg(Msg::PlaylistEdited(EditReply::Added {
+        id: "p1".into(),
+        name: "Road Trip".into(),
+        outcome: AddOutcome { added: 3, unique: 3, error: None },
+    }));
+    assert!(sent(&mut plex).iter().any(|c| matches!(c, PlexCmd::LoadPlaylists { .. })));
 }
