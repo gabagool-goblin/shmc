@@ -21,6 +21,7 @@ All notable changes to shmc are documented here. The format follows
 - When cava's first input method doesn't work on a system, the visualizer no longer tries it again on every start, which delayed it and logged a warning each time.
 - Covers draw faster on tall art panes.
 - Covers are no longer slightly squashed or off-centre at some window sizes.
+- `:save` refuses a name that differs from an existing playlist's only in case, as `:add` and `:rename` do.
 
 ## 0.4.0 — 2026-11-26
 

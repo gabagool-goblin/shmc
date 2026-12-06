@@ -203,7 +203,6 @@ pub(super) fn playlist_reply(c: MediaContainer) -> Result<(String, Option<usize>
     Ok((id, p.leaf_count.map(|n| n as usize)))
 }
 
-/// Without a playlist id nothing is known to exist.
 fn stopped(
     name: &str,
     id: Option<String>,
@@ -435,8 +434,9 @@ impl PlexClient {
         Ok(())
     }
 
-    /// Saves `keys` as a new audio playlist; never touches an existing one and
-    /// never deletes, even when a later request fails.
+    /// Saves `keys` as a new audio playlist unless the name is taken in any
+    /// case; never touches an existing one and never deletes, even when a later
+    /// request fails.
     pub async fn save_playlist(&self, name: &str, keys: &[String]) -> SaveOutcome {
         self.save_playlist_chunked(name, keys, SAVE_CHUNK).await
     }
@@ -459,11 +459,13 @@ impl PlexClient {
             Ok(m) => m,
             Err(e) => return failed(format!("{e:#}")),
         };
+        let wanted = name.to_lowercase();
         match self.playlists().await {
-            Ok(list) if list.iter().any(|p| p.title == name) => {
-                return SaveOutcome::NameTaken { name: name.to_string() }
+            Ok(list) => {
+                if let Some(p) = list.iter().find(|p| p.title.to_lowercase() == wanted) {
+                    return SaveOutcome::NameTaken { name: p.title.clone() };
+                }
             }
-            Ok(_) => {}
             Err(e) => return failed(format!("{e:#}")),
         }
 
@@ -1328,12 +1330,12 @@ mod save_tests {
     }
 
     #[tokio::test]
-    async fn existing_name_writes_nothing() {
+    async fn existing_name_in_any_case_writes_nothing() {
         let existing =
             "<Playlist ratingKey=\"5\" title=\"Mix\" playlistType=\"audio\" leafCount=\"3\"/>";
         let (base, seen) = server(existing, 200).await;
         let outcome =
-            PlexClient::new(&base, "faketoken-save").save_playlist("Mix", &keys(&["1"])).await;
+            PlexClient::new(&base, "faketoken-save").save_playlist("mIX", &keys(&["1"])).await;
         assert_eq!(outcome, SaveOutcome::NameTaken { name: "Mix".into() });
         assert!(writes(&seen).is_empty());
     }
