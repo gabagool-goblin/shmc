@@ -5,7 +5,7 @@ use super::playlist_move::Moves;
 use super::playlist_remove::Undo;
 use super::{App, ListRef, PlexCmd};
 use crate::plex::playlist_edit::{AddOutcome, EditReply, PlaylistEdit};
-use crate::plex::{Playlist, Track};
+use crate::plex::{HitKind, Playlist, Track};
 use crate::ui::filter;
 use crate::ui::filter::ListFilter;
 use crate::ui::theme;
@@ -22,11 +22,53 @@ pub(super) struct PlaylistEditor {
     pub(super) undo: Option<Undo>,
     kept_row: Option<(String, usize)>,
     pub(super) moves: Moves,
+    add_epoch: u64,
+    adding: Option<PendingAdd>,
+}
+
+enum Target {
+    Existing { id: String, name: String },
+    Create { name: String },
+}
+
+struct PendingAdd {
+    epoch: u64,
+    target: Target,
+}
+
+enum Lookup {
+    Found { id: String, name: String },
+    Missing,
+    Refused,
+}
+
+pub(super) struct Collection {
+    kind: AddKind,
+    key: String,
+    label: String,
+    section: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddKind {
+    Album,
+    Artist,
+}
+
+impl AddKind {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Album => "album",
+            Self::Artist => "artist",
+        }
+    }
 }
 
 /// Row 0 of the picker is the new-playlist row; `cursor` counts it.
 struct Picker {
     keys: Vec<String>,
+    label: Option<String>,
+    reading: Option<(u64, AddKind)>,
     text: String,
     cursor: usize,
     naming: bool,
@@ -39,6 +81,7 @@ struct Question {
 
 pub(super) enum Ask {
     Create { name: String, keys: Vec<String> },
+    ReadThenCreate { name: String, collection: Collection },
     Delete { id: String, name: String },
 }
 
@@ -49,6 +92,7 @@ pub struct PickerRow {
 
 pub struct PickerView {
     pub tracks: usize,
+    pub label: Option<String>,
     pub text: String,
     pub naming: bool,
     pub rows: Vec<PickerRow>,
@@ -62,6 +106,10 @@ pub(super) fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn create_question(name: &str) -> String {
+    format!("no playlist named \"{name}\": y creates it · any other key cancels")
 }
 
 pub(super) fn plural(n: usize) -> &'static str {
@@ -114,6 +162,10 @@ impl App {
         !self.allow_writes
     }
 
+    pub(super) fn add_reading(&self) -> bool {
+        self.playlist_edit.adding.is_some()
+    }
+
     pub(super) fn edit_running(&self) -> bool {
         self.playlist_edit.busy || self.saving
     }
@@ -123,7 +175,7 @@ impl App {
         self.send_pending_move();
         let m = &self.playlist_edit.moves;
         let waits = m.in_flight.is_some() && m.queued.is_none();
-        let busy = self.saving || (self.playlist_edit.busy && !waits);
+        let busy = self.saving || self.add_reading() || (self.playlist_edit.busy && !waits);
         if busy {
             self.transient_err(BUSY.into());
         }
@@ -157,6 +209,7 @@ impl App {
         );
         Some(PickerView {
             tracks: p.keys.len(),
+            label: p.label.clone(),
             text: p.text.clone(),
             naming: p.naming,
             cursor: p.cursor.min(rows.len() - 1),
@@ -177,62 +230,173 @@ impl App {
         }
         let keys = self.tracks_to_add();
         if keys.is_empty() {
-            self.transient_err("no track to add".into());
+            match self.highlighted_collection() {
+                Some(c) => self.add_collection(c, name),
+                None => self.transient_err("no track to add".into()),
+            }
             return;
         }
         if self.edit_busy() {
             return;
         }
         if name.is_empty() {
-            self.open_picker(keys);
+            self.open_picker(keys, None, None);
         } else {
             self.add_by_name(name, keys);
         }
     }
 
-    fn open_picker(&mut self, keys: Vec<String>) {
+    fn highlighted_collection(&self) -> Option<Collection> {
+        let list = self.active_list();
+        let real = self.real_at(list)?;
+        let (kind, key, label, section) = match list {
+            ListRef::BArtists => {
+                let a = self.browser.artists.items.get(real)?;
+                (AddKind::Artist, a.rating_key.clone(), a.title.clone(), None)
+            }
+            ListRef::BAlbums => {
+                let a = self.browser.albums.items.get(real)?;
+                (AddKind::Album, a.rating_key.clone(), a.title.clone(), None)
+            }
+            ListRef::Search => {
+                let hit = self.search.hits.get(real)?;
+                let (kind, label) = match hit.kind {
+                    HitKind::Album => (AddKind::Album, hit.title.clone()),
+                    HitKind::Artist => (AddKind::Artist, hit.artist.clone()),
+                    HitKind::Track => return None,
+                };
+                (kind, hit.rating_key.clone(), label, hit.section.clone())
+            }
+            ListRef::DItems => {
+                let (kind, key, label) = self.highlighted_discover_collection()?;
+                (kind, key, label, None)
+            }
+            _ => return None,
+        };
+        Some(Collection { kind, key, label, section })
+    }
+
+    fn add_collection(&mut self, c: Collection, name: &str) {
+        if name.is_empty() {
+            if self.edit_busy() {
+                return;
+            }
+            let epoch = self.send_read(c.kind, c.key, c.section);
+            self.open_picker(Vec::new(), Some(c.label), Some((epoch, c.kind)));
+            return;
+        }
+        match self.lookup_playlist(name) {
+            Lookup::Found { id, name } => {
+                if self.edit_busy() {
+                    return;
+                }
+                let epoch = self.send_read(c.kind, c.key, c.section);
+                let target = Target::Existing { id, name };
+                self.playlist_edit.adding = Some(PendingAdd { epoch, target });
+            }
+            Lookup::Missing => {
+                let ask = Ask::ReadThenCreate { name: name.to_string(), collection: c };
+                self.ask(ask, create_question(name));
+            }
+            Lookup::Refused => {}
+        }
+    }
+
+    fn send_read(&mut self, kind: AddKind, key: String, section: Option<String>) -> u64 {
+        self.playlist_edit.add_epoch += 1;
+        let epoch = self.playlist_edit.add_epoch;
+        let _ = self.plex.tx.send(PlexCmd::ResolveAddTracks { epoch, key, kind, section });
+        self.transient(format!("reading {}{}", kind.word(), theme::ellipsis()));
+        epoch
+    }
+
+    pub(super) fn add_tracks_resolved(&mut self, epoch: u64, result: Result<Vec<String>, String>) {
+        let reading = self.playlist_edit.picker.as_ref().and_then(|p| p.reading);
+        if reading.is_some_and(|(e, _)| e == epoch) {
+            match result {
+                Ok(keys) if !keys.is_empty() => self.picker_mut(|p| {
+                    p.keys = keys;
+                    p.reading = None;
+                }),
+                other => {
+                    self.playlist_edit.picker = None;
+                    self.transient_err(other.err().unwrap_or_else(|| "no track to add".into()));
+                }
+            }
+            return;
+        }
+        let Some(pending) = self.playlist_edit.adding.take_if(|p| p.epoch == epoch) else { return };
+        match result {
+            Err(e) => self.transient_err(e),
+            Ok(keys) if keys.is_empty() => self.transient_err("no track to add".into()),
+            Ok(keys) => {
+                if self.playlists_read_only() || self.edit_busy() {
+                    return;
+                }
+                match pending.target {
+                    Target::Existing { id, name } => self.send_add(id, name, keys),
+                    Target::Create { name } => self.create_playlist(name, keys),
+                }
+            }
+        }
+    }
+
+    fn open_picker(
+        &mut self,
+        keys: Vec<String>,
+        label: Option<String>,
+        reading: Option<(u64, AddKind)>,
+    ) {
         if self.playlists.list.items.is_empty() {
             let _ = self.plex.tx.send(PlexCmd::LoadPlaylists);
         }
         self.pending_playlist = None;
         self.pending_clear = None;
         let first = self.first_row("");
-        self.playlist_edit.picker =
-            Some(Picker { keys, text: String::new(), cursor: first, naming: false });
+        self.playlist_edit.picker = Some(Picker {
+            keys,
+            label,
+            reading,
+            text: String::new(),
+            cursor: first,
+            naming: false,
+        });
     }
 
-    /// The first playlist row, or the new-playlist row when nothing matches.
     fn first_row(&self, text: &str) -> usize {
         usize::from(!self.picker_matches(text).0.is_empty())
     }
 
-    fn add_by_name(&mut self, name: &str, keys: Vec<String>) {
+    fn lookup_playlist(&mut self, name: &str) -> Lookup {
         let wanted = name.to_lowercase();
         let found: Vec<&Playlist> =
             self.playlists.list.items.iter().filter(|p| p.title.to_lowercase() == wanted).collect();
         match found.as_slice() {
-            [] => self.ask_create(name.to_string(), keys),
+            [] => Lookup::Missing,
             [p] if p.smart => {
+                let title = p.title.clone();
+                self.smart_refusal(&title);
+                Lookup::Refused
+            }
+            [p] => Lookup::Found { id: p.rating_key.clone(), name: p.title.clone() },
+            many => {
                 self.transient_err(format!(
-                    "\"{}\" is a smart playlist; its tracks can't be changed",
-                    p.title
+                    "{} playlists are named \"{name}\"; :add without a name picks one",
+                    many.len()
                 ));
+                Lookup::Refused
             }
-            [p] => {
-                let (id, title) = (p.rating_key.clone(), p.title.clone());
-                self.send_add(id, title, keys);
-            }
-            many => self.transient_err(format!(
-                "{} playlists are named \"{name}\"; :add without a name picks one",
-                many.len()
-            )),
         }
     }
 
-    fn ask_create(&mut self, name: String, keys: Vec<String>) {
-        let question =
-            format!("no playlist named \"{name}\": y creates it · any other key cancels");
-        self.ask(Ask::Create { name, keys }, question);
+    fn add_by_name(&mut self, name: &str, keys: Vec<String>) {
+        match self.lookup_playlist(name) {
+            Lookup::Found { id, name } => self.send_add(id, name, keys),
+            Lookup::Missing => {
+                self.ask(Ask::Create { name: name.to_string(), keys }, create_question(name));
+            }
+            Lookup::Refused => {}
+        }
     }
 
     pub(super) fn ask(&mut self, ask: Ask, question: String) {
@@ -251,6 +415,14 @@ impl App {
         match (key, q.ask) {
             (KeyCode::Char('y' | 'Y'), Ask::Create { name, keys }) => {
                 self.create_playlist(name, keys);
+            }
+            (KeyCode::Char('y' | 'Y'), Ask::ReadThenCreate { name, collection: c }) => {
+                if self.edit_busy() {
+                    return true;
+                }
+                let epoch = self.send_read(c.kind, c.key, c.section);
+                let target = Target::Create { name };
+                self.playlist_edit.adding = Some(PendingAdd { epoch, target });
             }
             (KeyCode::Char('y' | 'Y'), Ask::Delete { id, name }) => self.send_delete(id, name),
             _ => self.transient("cancelled".into()),
@@ -271,6 +443,10 @@ impl App {
         }
         if self.saving {
             self.transient_err("a save is already running".into());
+            return;
+        }
+        if self.add_reading() {
+            self.transient_err(BUSY.into());
             return;
         }
         let keys = self.queue.items.iter().map(|t| t.rating_key.clone()).collect();
@@ -370,6 +546,10 @@ impl App {
 
     fn picker_enter(&mut self) {
         let Some(p) = self.playlist_edit.picker.as_ref() else { return };
+        if let Some((_, kind)) = p.reading {
+            self.transient_err(format!("still reading the {}", kind.word()));
+            return;
+        }
         let (naming, cursor, text) = (p.naming, p.cursor, p.text.clone());
         let name = text.trim().to_string();
         if naming || cursor == 0 {

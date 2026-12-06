@@ -53,6 +53,8 @@ pub struct WireDirectory {
     pub thumb: Option<String>,
     #[serde(rename = "@parentRatingKey", default)]
     pub parent_rating_key: Option<String>,
+    #[serde(rename = "@librarySectionID", default)]
+    pub library_section_id: Option<String>,
     #[serde(rename = "@year", default, deserialize_with = "lenient")]
     pub year: Option<u32>,
     #[serde(rename = "@duration", default, deserialize_with = "lenient")]
@@ -88,6 +90,7 @@ impl WireDirectory {
             album_key: None,
             artist_key: self.parent_rating_key,
             user_rating: None,
+            section: self.library_section_id,
         }
     }
 
@@ -102,6 +105,7 @@ impl WireDirectory {
             album_key: None,
             artist_key: None,
             user_rating: None,
+            section: self.library_section_id,
         }
     }
 }
@@ -392,6 +396,8 @@ pub struct SearchHit {
     pub artist_key: Option<String>,
     /// Tracks only: the user's rating, Plex's 0 to 10 scale.
     pub user_rating: Option<u8>,
+    /// Albums and artists only.
+    pub section: Option<String>,
 }
 
 // Wire to domain
@@ -538,6 +544,7 @@ impl MediaContainer {
                 album_key: t.parent_rating_key,
                 artist_key: t.grandparent_rating_key,
                 user_rating: t.user_rating,
+                section: None,
             });
         }
         hits.extend(albums.into_iter().map(WireDirectory::into_album_hit));

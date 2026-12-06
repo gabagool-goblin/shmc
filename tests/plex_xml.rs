@@ -204,7 +204,6 @@ fn parse_hubs_search_fixture() {
     assert_eq!(track.artist_key.as_deref(), Some("8735"));
 }
 
-/// Entity-encoded Japanese titles and credits decode.
 #[test]
 fn parse_hubs_search_cjk_fixture() {
     let c: MediaContainer =
@@ -261,7 +260,6 @@ fn parse_nearest_fixture_keeps_order_and_rounds_matches_up() {
     assert_eq!(rows[0].0.grandparent_rating_key.as_deref(), Some("5001"));
 }
 
-/// Similar albums keep Plex's order and carry their artist's key and a rounded-up match.
 #[test]
 fn parse_nearest_albums_fixture() {
     use shmc::plex::HitKind;
@@ -291,7 +289,6 @@ fn parse_nearest_albums_fixture() {
     );
 }
 
-/// Similar artists keep Plex's order; the name is the hit's `artist`.
 #[test]
 fn parse_nearest_artists_fixture() {
     use shmc::plex::HitKind;
@@ -310,7 +307,6 @@ fn parse_nearest_artists_fixture() {
     );
 }
 
-/// A distance outside 0..=1 stays a percentage.
 #[test]
 fn match_percent_is_clamped() {
     assert_eq!(shmc::plex::sonic::match_percent(0.0), 100);
@@ -395,4 +391,15 @@ fn a_playlist_hub_row_is_a_playlist_and_a_station_hub_row_a_station() {
         ("/library/sections/1/stations/3", "Random Album Radio"),
     ];
     assert_eq!(stations, want);
+}
+
+#[test]
+fn search_hits_carry_their_library_section() {
+    let c: MediaContainer =
+        quick_xml::de::from_str(include_str!("fixtures/hubs_search_artist.xml")).unwrap();
+    let hits = c.into_search_hits();
+    let artist = hits.iter().find(|h| h.kind == HitKind::Artist).expect("an artist hit");
+    assert_eq!(artist.section.as_deref(), Some("4"));
+    let album = hits.iter().find(|h| h.kind == HitKind::Album).expect("an album hit");
+    assert_eq!(album.section.as_deref(), Some("4"));
 }

@@ -7,7 +7,6 @@ use shmc::ui::app::{BrowserCol, ListKind, ListRequest, SimilarKind, SimilarOutco
 
 type Plex = tokio::sync::mpsc::UnboundedReceiver<PlexCmd>;
 
-/// `(key, kind, exclude, label)` of every similar request sent.
 fn requests_of_kind(plex: &mut Plex) -> Vec<(String, SimilarKind, Option<String>, String)> {
     sent(plex)
         .into_iter()
@@ -18,7 +17,6 @@ fn requests_of_kind(plex: &mut Plex) -> Vec<(String, SimilarKind, Option<String>
         .collect()
 }
 
-/// `(key, exclude, label)` of every similar request sent.
 fn requests(plex: &mut Plex) -> Vec<(String, Option<String>, String)> {
     requests_of_kind(plex).into_iter().map(|(k, _, e, l)| (k, e, l)).collect()
 }
@@ -46,10 +44,10 @@ fn album_hit(key: &str, title: &str) -> SearchHit {
         album_key: None,
         artist_key: Some("ar7".into()),
         user_rating: None,
+        section: None,
     }
 }
 
-/// Three albums at 96, 95 and 90 percent.
 fn found_albums(key: &str) -> Msg {
     let rows = vec![
         (album_hit("al21", "Salt Flats"), Some(96)),
@@ -63,7 +61,6 @@ fn found_albums(key: &str) -> Msg {
     }
 }
 
-/// The Browser with one artist and one album, the album column in focus.
 async fn on_browser() -> (TestApp, Plex) {
     let (mut app, plex) = new_app_with_plex().await;
     app.browser.artists.items = vec![Artist {
@@ -80,7 +77,6 @@ async fn on_browser() -> (TestApp, Plex) {
     (app, plex)
 }
 
-/// Rows `10..13` with matches 96, 95 and 90.
 fn found(key: &str) -> Msg {
     let rows = vec![(track(10), Some(96)), (track(11), Some(95)), (track(12), Some(90))];
     Msg::SimilarLoaded {
@@ -96,7 +92,6 @@ async fn on_queue() -> (TestApp, Plex) {
     (app, plex)
 }
 
-/// The track under the cursor, and the artist its own tracks are left out by.
 #[tokio::test]
 async fn m_on_a_queue_row_asks_for_that_track() {
     let (mut app, mut plex) = on_queue().await;
@@ -111,7 +106,6 @@ async fn m_on_a_queue_row_asks_for_that_track() {
     );
 }
 
-/// The list replaces the album view in the Search tab, with Plex's matches.
 #[tokio::test]
 async fn found_tracks_open_in_the_search_tab() {
     let (mut app, _plex) = on_queue().await;
@@ -127,7 +121,6 @@ async fn found_tracks_open_in_the_search_tab() {
     assert!(app.search.list_request.is_none());
 }
 
-/// Only the reply for the latest `m` applies.
 #[tokio::test]
 async fn reply_for_an_older_request_is_dropped() {
     let (mut app, mut plex) = on_queue().await;
@@ -145,7 +138,6 @@ async fn reply_for_an_older_request_is_dropped() {
     assert_eq!(app.search.detail.as_ref().map(|d| d.key.as_str()), Some("t5"));
 }
 
-/// Opening an album ends the wait for a similar list, and `m` the wait for an album.
 #[tokio::test]
 async fn album_and_similar_requests_replace_each_other() {
     let (mut app, mut plex) = on_queue().await;
@@ -159,6 +151,7 @@ async fn album_and_similar_requests_replace_each_other() {
         album_key: None,
         artist_key: None,
         user_rating: None,
+        section: None,
     }];
     app.search.state.select(Some(0));
     app.handle_msg(key('m'));
@@ -178,7 +171,6 @@ async fn album_and_similar_requests_replace_each_other() {
     assert!(app.search.detail.is_none(), "the similar request replaced the album one");
 }
 
-/// A track hit in the search results excludes its album artist too.
 #[tokio::test]
 async fn m_on_a_search_track_hit_asks_for_it() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -193,6 +185,7 @@ async fn m_on_a_search_track_hit_asks_for_it() {
         album_key: Some("al9".into()),
         artist_key: Some("ar9".into()),
         user_rating: None,
+        section: None,
     }];
     app.search.state.select(Some(0));
     app.handle_msg(key('m'));
@@ -206,7 +199,6 @@ async fn m_on_a_search_track_hit_asks_for_it() {
     );
 }
 
-/// An album or artist in the Browser is asked about with its own key and no exclusion.
 #[tokio::test]
 async fn m_on_a_browser_album_or_artist_asks_for_it() {
     let (mut app, mut plex) = on_browser().await;
@@ -232,7 +224,6 @@ async fn m_on_a_browser_album_or_artist_asks_for_it() {
     );
 }
 
-/// Found albums take the place of the search results and open like any album hit.
 #[tokio::test]
 async fn found_albums_replace_the_search_results() {
     let (mut app, mut plex) = on_browser().await;
@@ -265,7 +256,6 @@ async fn found_albums_replace_the_search_results() {
     );
 }
 
-/// Without Plex Pass, an unanalysed track or no result the list stays where it was.
 #[tokio::test]
 async fn empty_outcomes_leave_the_tab_and_the_list_alone() {
     for outcome in [SimilarOutcome::NoSonic, SimilarOutcome::NotAnalysed, SimilarOutcome::NoneFound]
@@ -289,7 +279,6 @@ async fn empty_outcomes_leave_the_tab_and_the_list_alone() {
     }
 }
 
-/// Enter plays from the selected row, as in the album view.
 #[tokio::test]
 async fn enter_replaces_the_queue_from_the_selected_row() {
     let (mut app, mut plex) = on_queue().await;
@@ -301,7 +290,6 @@ async fn enter_replaces_the_queue_from_the_selected_row() {
     assert_eq!(queue_keys(&app), ["t11", "t12"]);
 }
 
-/// `m` inside the list asks about the row under the cursor.
 #[tokio::test]
 async fn m_in_the_similar_list_asks_for_the_selected_row() {
     let (mut app, mut plex) = on_queue().await;
@@ -322,7 +310,6 @@ fn end_of(g: &[Vec<String>], needle: &str) -> Option<(usize, usize)> {
     })
 }
 
-/// Match sits beside Len, right-aligned, and drops out on a narrow terminal.
 #[tokio::test]
 async fn match_column_shows_wide_and_drops_narrow() {
     let (mut app, _plex) = on_queue().await;
@@ -341,7 +328,6 @@ async fn match_column_shows_wide_and_drops_narrow() {
     assert_eq!(narrow.matches("4:17").count(), 3, "every Len value fits:\n{narrow}");
 }
 
-/// The album view has no Match column.
 #[tokio::test]
 async fn album_view_has_no_match_column() {
     let (mut app, _plex) = on_queue().await;
@@ -360,7 +346,6 @@ async fn album_view_has_no_match_column() {
     assert!(frame.contains("Len") && !frame.contains("Match"), "{frame}");
 }
 
-/// A similar albums list has Artist, Album, Year and Match; a narrow pane keeps the names.
 #[tokio::test]
 async fn similar_albums_show_label_and_match() {
     let (mut app, _plex) = on_browser().await;
@@ -391,7 +376,6 @@ async fn similar_albums_show_label_and_match() {
     }
 }
 
-/// A similar artists list is the names and Match, without the results' other columns.
 #[tokio::test]
 async fn similar_artists_show_names_and_match() {
     let (mut app, _plex) = on_browser().await;
@@ -407,6 +391,7 @@ async fn similar_artists_show_names_and_match() {
         album_key: None,
         artist_key: None,
         user_rating: None,
+        section: None,
     };
     let rows =
         vec![(artist("ar2", "Glass Harbour"), Some(96)), (artist("ar3", "Violet Ferry"), Some(95))];
@@ -438,7 +423,6 @@ fn album_loaded(key: &str) -> Msg {
     }
 }
 
-/// Esc undoes each step from the Browser's `m` through an album and a similar tracks list.
 #[tokio::test]
 async fn esc_walks_back_through_similar_lists_to_the_browser() {
     let (mut app, _plex) = on_browser().await;
@@ -461,7 +445,6 @@ async fn esc_walks_back_through_similar_lists_to_the_browser() {
     assert_eq!(app.tab, Tab::Browser);
 }
 
-/// Esc from a similar list made from search results brings the results back.
 #[tokio::test]
 async fn esc_restores_the_results_a_similar_list_replaced() {
     let (mut app, _plex) = new_app_with_plex().await;
@@ -508,7 +491,6 @@ async fn leaving_the_tab_clears_the_way_back() {
     assert_eq!(app.tab, Tab::Search, "Esc has no tab to return to");
 }
 
-/// Going on from Help to another tab forgets it too.
 #[tokio::test]
 async fn leaving_through_help_clears_the_way_back() {
     let (mut app, _plex) = on_browser().await;
@@ -538,7 +520,6 @@ async fn help_keeps_the_way_back() {
     assert_eq!(app.tab, Tab::Browser);
 }
 
-/// A long walk drops its middle steps and keeps the way back to the first tab.
 #[tokio::test]
 async fn the_way_back_keeps_its_first_tab() {
     let (mut app, _plex) = on_browser().await;

@@ -2,7 +2,6 @@ use super::*;
 use shmc::plex::models::{Album, Artist, HitKind, SearchHit};
 use shmc::ui::app::BrowserCol;
 
-/// Under a filter Enter opens the matching artist, not the one at row 0.
 #[tokio::test]
 async fn enter_on_filtered_artist_opens_it() {
     let (mut app, mut plex_rx) = new_app_with_plex().await;
@@ -17,7 +16,6 @@ async fn enter_on_filtered_artist_opens_it() {
         })
         .collect();
 
-    // '/sounds 07' leaves one row: artist a7 at filtered position 0
     app.handle_msg(key('/'));
     for c in "sounds 07".chars() {
         app.handle_msg(key(c));
@@ -44,14 +42,12 @@ async fn enter_on_filtered_artist_opens_it() {
         other => panic!("expected LoadAlbums(a7), got {other:?}"),
     }
 
-    // unfiltered Enter still works
     app.browser.focus = BrowserCol::Artists;
     app.browser.artists.state.select(Some(3));
     app.handle_msg(enter());
     assert_eq!(app.browser.albums_for.as_deref(), Some("a3"));
 }
 
-/// Right opens the artist's albums, refetching only after a move.
 #[tokio::test]
 async fn right_on_an_artist_opens_its_albums() {
     let (mut app, mut plex_rx) = new_app_with_plex().await;
@@ -92,7 +88,6 @@ async fn right_on_an_artist_opens_its_albums() {
     }
 }
 
-/// Show in Browser jumps to a real artist index, so it must drop the Artists filter.
 #[tokio::test]
 async fn goto_artist_clears_the_artists_filter() {
     let mut app = new_app().await;
@@ -124,7 +119,6 @@ async fn goto_artist_clears_the_artists_filter() {
     assert_eq!(app.browser.artists.items[sel].rating_key, "a5");
 }
 
-/// Highlighting a playlist requests a bounded preview of its tracks.
 #[tokio::test]
 async fn highlighting_a_playlist_previews_its_tracks() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -165,7 +159,6 @@ async fn cached_playlist_preview_skips_the_request() {
     assert!(!requested, "a cache hit must not fetch again");
 }
 
-/// A failed preview is retried on the next highlight, not on every message.
 #[tokio::test]
 async fn failed_playlist_preview_retried_on_highlight() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -193,7 +186,6 @@ async fn failed_playlist_preview_retried_on_highlight() {
     assert_eq!(requests(&mut plex), 1, "the preview is asked for again");
 }
 
-/// An unrelated error leaves a pending Browser jump alone; only its own failure ends it.
 #[tokio::test]
 async fn unrelated_error_keeps_goto_jump() {
     let mut app = new_app().await;
@@ -218,7 +210,6 @@ fn artist_ar1() -> Artist {
     Artist { rating_key: "ar1".into(), title: "Northwind Sounds".into(), thumb: None, plays: None }
 }
 
-/// Leaving the tab drops the jump, so a late reply does not pull the view back.
 #[tokio::test]
 async fn late_reply_ignored_after_cancelled_jump() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -236,7 +227,6 @@ async fn late_reply_ignored_after_cancelled_jump() {
     assert!(sent(&mut plex).is_empty(), "nothing is loaded for a dropped jump");
 }
 
-/// Moving in the Browser while the jump loads also drops it, `g` jumps included.
 #[tokio::test]
 async fn browser_move_drops_pending_jump() {
     for keys in ["j", "gg", "ga"] {
@@ -272,10 +262,10 @@ fn hit(kind: HitKind, key: &str, album: Option<&str>, artist: Option<&str>) -> S
         album_key: album.map(Into::into),
         artist_key: artist.map(Into::into),
         user_rating: None,
+        section: None,
     }
 }
 
-/// `b` on a playlist's track opens it in the Browser, but not from the playlist list.
 #[tokio::test]
 async fn b_opens_a_playlist_track_in_the_browser() {
     let mut app = new_app().await;
@@ -313,7 +303,6 @@ fn browser_target(app: &TestApp) -> (String, Option<String>, Option<String>) {
     (artist, album, track)
 }
 
-/// `b` on a result lands on the artist, the album or the track.
 #[tokio::test]
 async fn search_reveal_lands_on_each_kind() {
     let hits = [
@@ -353,7 +342,6 @@ async fn search_reveal_lands_on_each_kind() {
     }
 }
 
-/// A failed reveal returns to Search; a hit without keys never asks Plex.
 #[tokio::test]
 async fn failed_reveal_returns_to_search() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -368,7 +356,6 @@ async fn failed_reveal_returns_to_search() {
     assert_eq!(app.tab, Tab::Search);
 }
 
-/// A reveal from Search obeys the same cancellation as the Queue jump.
 #[tokio::test]
 async fn late_reply_ignored_after_cancelled_reveal() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -382,7 +369,6 @@ async fn late_reply_ignored_after_cancelled_reveal() {
     assert!(sent(&mut plex).is_empty());
 }
 
-/// In the album view `b` reveals the selected track.
 #[tokio::test]
 async fn search_album_view_reveals_the_selected_track() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -402,7 +388,6 @@ async fn search_album_view_reveals_the_selected_track() {
     assert_eq!(app.tab, Tab::Browser);
 }
 
-/// In the similar list `b` opens the selected track's own album, not the seed's key.
 #[tokio::test]
 async fn similar_list_reveals_the_tracks_album() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -476,7 +461,6 @@ async fn enter_on_a_playlist_replaces_the_queue() {
     );
 }
 
-/// `a` on an artist queues the artist's whole catalog.
 #[tokio::test]
 async fn add_on_artist_queues_its_tracks() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -495,7 +479,6 @@ async fn add_on_artist_queues_its_tracks() {
     assert_eq!(request, Some(("ar1".to_string(), QueueAction::Append)));
 }
 
-/// A capped preview is announced, fresh or from the cache; a complete one stays quiet.
 #[tokio::test]
 async fn capped_preview_is_announced() {
     let mut app = new_app().await;
@@ -511,7 +494,6 @@ async fn capped_preview_is_announced() {
 
     drop(app); // one app at a time: it holds the suite's lock
 
-    // from the cache
     let mut app = new_app().await;
     app.tab = Tab::Playlists;
     app.playlists.list.items = vec![listed_playlist("p0", "Big Mix", 20_000)];
@@ -601,7 +583,6 @@ async fn playlist_track_enter_replaces_from_that_track() {
     assert_eq!(request, Some(("p0".to_string(), QueueAction::Replace, Some("t1".to_string()))));
 }
 
-/// A track row asks before a huge playlist, counting from that track, and starts there.
 #[tokio::test]
 async fn large_playlist_track_asks_remainder_or_start() {
     let cases: [(fn() -> Msg, QueueAction); 2] =
@@ -640,7 +621,6 @@ async fn large_playlist_track_asks_remainder_or_start() {
     }
 }
 
-/// `i` inserts one track, so nothing to confirm.
 #[tokio::test]
 async fn play_next_large_playlist_inserts_one_track() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -663,7 +643,6 @@ async fn play_next_large_playlist_inserts_one_track() {
     assert_eq!(app.queue.items[1].rating_key, "t1");
 }
 
-/// A playlist start that has left the playlist is reported as an error that says so.
 #[tokio::test]
 async fn vanished_playlist_start_reported() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -696,6 +675,7 @@ async fn search_track_enter_replaces_with_album_remainder() {
         album_key: None,
         artist_key: None,
         user_rating: None,
+        section: None,
     }];
     app.search.state.select(Some(0));
     app.tab = Tab::Search;
@@ -737,7 +717,6 @@ async fn browser_album_right_drills_into_tracks() {
     assert_eq!(request.as_deref(), Some("al1"));
 }
 
-/// Missing years sort last in both year orders; ties go by title; an unknown mode is `year`.
 #[test]
 fn albums_sort_by_mode_with_missing_years() {
     use shmc::ui::app::sort_albums;
@@ -763,7 +742,6 @@ fn albums_sort_by_mode_with_missing_years() {
     assert_eq!(keys("sideways"), keys("year"));
 }
 
-/// Albums are ordered by `ui.album_sort`, not the server's order.
 #[tokio::test]
 async fn albums_loaded_applies_the_configured_order() {
     let mut app = new_app().await;
@@ -810,7 +788,6 @@ fn album_by(key: &str, title: &str, artist: &str, year: Option<u32>) -> Album {
     }
 }
 
-/// The rendered line holding `needle`.
 fn row_with(screen: &str, needle: &str) -> String {
     screen
         .lines()
@@ -819,7 +796,6 @@ fn row_with(screen: &str, needle: &str) -> String {
         .to_string()
 }
 
-/// `Title (year)`, the artist only when it is not the browsed one; no year, no parentheses.
 #[tokio::test]
 async fn album_rows_show_year_and_differing_artist() {
     let mut app = browser_with_albums(vec![
@@ -841,7 +817,6 @@ async fn album_rows_show_year_and_differing_artist() {
     }
 }
 
-/// In a narrow pane the artist suffix goes first and the year stays, even with wide characters.
 #[tokio::test]
 async fn narrow_album_rows_drop_artist_first() {
     let mut app = browser_with_albums(vec![
@@ -860,7 +835,6 @@ async fn narrow_album_rows_drop_artist_first() {
         let cjk = s.lines().find(|l| l.contains("(2018)"));
         assert!(cjk.is_some(), "w={w}: wide title pushed the year out\n{s}");
     }
-    // the suffix really is dropped somewhere in the range
     let s = render(&mut app, 60, 30);
     let comp = row_with(&s, "(2020)");
     assert!(!comp.contains("Other"), "{comp}");

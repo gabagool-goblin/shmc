@@ -1,5 +1,6 @@
 use super::adventure::{self, Stop};
 use super::discover::{self, DiscoverCmd};
+use super::playlist_edit::AddKind;
 use super::radio::{self, RadioEnv, RadioSeed};
 use super::similar::{SimilarKind, SimilarOutcome};
 use crate::plex::playlist_edit::PlaylistEdit;
@@ -26,6 +27,14 @@ pub enum PlexCmd {
     },
     /// Replies once with `Msg::PlaylistEdited`.
     EditPlaylist(PlaylistEdit),
+    /// Replies once with `Msg::AddTracksResolved`, never `Msg::Error`.
+    ResolveAddTracks {
+        epoch: u64,
+        key: String,
+        kind: AddKind,
+        /// Overrides the configured section; search spans every library.
+        section: Option<String>,
+    },
     LoadPlaylistPreview {
         key: String,
         size: usize,
@@ -192,6 +201,10 @@ pub fn spawn_plex_worker(
                     }
                     PlexCmd::EditPlaylist(edit) => {
                         let _ = tx.send(Msg::PlaylistEdited(edit.run(&client).await));
+                    }
+                    PlexCmd::ResolveAddTracks { epoch, key, kind, section: own } => {
+                        let section = own.as_deref().unwrap_or(&section);
+                        resolve_add_tracks(&client, section, &tx, epoch, &key, kind).await;
                     }
                     PlexCmd::LoadPlaylistPreview { key, size } => {
                         match client.playlist_items_page(&key, 0, size).await {
@@ -392,6 +405,24 @@ pub(super) async fn cached_features(
     }
 }
 
+async fn resolve_add_tracks(
+    client: &PlexClient,
+    section: &str,
+    tx: &UnboundedSender<Msg>,
+    epoch: u64,
+    key: &str,
+    kind: AddKind,
+) {
+    let (found, what) = match kind {
+        AddKind::Album => (client.album_tracks(key).await, "album"),
+        AddKind::Artist => (client.artist_tracks(section, key).await, "artist"),
+    };
+    let result = found
+        .map(|tracks| tracks.into_iter().map(|t| t.rating_key).collect())
+        .map_err(|e| format!("reading {what}: {e:#}"));
+    let _ = tx.send(Msg::AddTracksResolved { epoch, result });
+}
+
 async fn find_similar(
     client: &PlexClient,
     features: &Mutex<Option<Features>>,
@@ -527,7 +558,6 @@ use anyhow::Context;
 mod tests {
     use super::*;
 
-    /// A PNG claiming `w` x `h` RGBA with no pixels; the decoder needs an IDAT to start.
     fn png_claiming(w: u32, h: u32) -> Vec<u8> {
         fn crc32(bytes: &[u8]) -> u32 {
             let mut crc = !0u32;
@@ -565,7 +595,6 @@ mod tests {
         let decoded = decode_image(&png, [0, 0]).expect("a real cover decodes");
         assert_eq!(decoded.width(), 1);
 
-        // 128 MB: over shmc's ceiling, under the image crate's default
         let bomb = png_claiming(8000, 4000);
         let err = decode_image(&bomb, [0, 0]).expect_err("a decompression bomb is refused");
         assert!(
@@ -574,7 +603,6 @@ mod tests {
         );
 
         assert_eq!(decode_limits([0, 0]).max_alloc, Some(MAX_IMAGE_ALLOC));
-        // a configured cap gets room for RGBA at that size
         assert_eq!(decode_limits([5000, 5000]).max_alloc, Some(5000u64 * 5000 * 4));
     }
 
@@ -610,14 +638,12 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
 
-        // a 200 that is not an image never reaches the cache
         let other = dir.path().join("art").join("d.img");
         let res =
             load_cached_art(&other, 10, [0, 0], || async { Ok(b"not an image".to_vec()) }).await;
         assert!(res.is_err());
         assert!(!other.exists());
 
-        // a disabled cache never reports a file
         let (_, cached) = load_cached_art(&other, 0, [0, 0], || {
             let good = good.clone();
             async move { Ok(good) }

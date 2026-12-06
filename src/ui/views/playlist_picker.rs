@@ -26,9 +26,13 @@ pub(super) fn draw_playlist_picker(f: &mut Frame, app: &App, pane: Rect) {
     f.render_widget(Clear, rect);
     theme::paint_background(f.buffer_mut(), rect);
 
-    let title = match view.tracks {
-        1 => " Add track to ".to_string(),
-        n => format!(" Add {n} tracks to "),
+    let title = match (&view.label, view.tracks) {
+        (Some(name), _) => {
+            let room = width.saturating_sub(2 + " Add  to ".len() as u16);
+            format!(" Add {} to ", theme::ellipsize(&clean(name), room))
+        }
+        (None, 1) => " Add track to ".to_string(),
+        (None, n) => format!(" Add {n} tracks to "),
     };
     let counter = format!(" {}/{} ", view.shown, view.total);
     let border_type = match theme::spacing().borders {

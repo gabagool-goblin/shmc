@@ -50,7 +50,7 @@ pub use discover::{
 };
 pub use list::FilteredList;
 pub use list_request::{ListKind, ListRequest};
-pub use playlist_edit::{PickerRow, PickerView};
+pub use playlist_edit::{AddKind, PickerRow, PickerView};
 pub use plex_worker::{spawn_plex_worker, PlexCmd, PlexHandle};
 use queue::PosGuard;
 pub use radio::{ActiveRadio, RadioEnv, RadioOutcome, RadioSeed};
@@ -200,6 +200,10 @@ pub enum Msg {
     PlaylistsLoaded(Vec<crate::plex::Playlist>),
     PlaylistSaved(crate::plex::SaveOutcome),
     PlaylistEdited(crate::plex::playlist_edit::EditReply),
+    AddTracksResolved {
+        epoch: u64,
+        result: Result<Vec<String>, String>,
+    },
     PlaylistItemsLoaded {
         rating_key: String,
         tracks: Vec<Track>,
@@ -240,7 +244,6 @@ pub enum Msg {
         img: Arc<DynamicImage>,
         file: Option<PathBuf>,
     },
-    /// The cover's dwell is over; draw again.
     ArtDue,
     ConnectionChecked {
         epoch: u64,
@@ -392,7 +395,6 @@ pub struct ArtState {
     pub emitted: bool,
     /// The path `img` came from; the same path is never loaded again.
     pub thumb: Option<String>,
-    /// The file `img` is cached in, if any.
     pub file: Option<PathBuf>,
     /// A path with a `LoadThumb` in flight.
     pub requested: Option<String>,
@@ -463,7 +465,6 @@ pub struct App {
     /// mpv went away on its own, not because shmc quit.
     pub mpv_exited: bool,
     pub tab: Tab,
-    /// Where Esc/q leaves Help to.
     pub help_prev: Tab,
 
     pub server: String,
@@ -502,7 +503,6 @@ pub struct App {
     pending_playlist: Option<PendingPlaylist>,
     /// When "clear the queue?" was asked.
     pending_clear: Option<Instant>,
-    /// The "rate the track?" question, with the track it named.
     pending_rating: Option<rating::PendingRating>,
     playlist_edit: playlist_edit::PlaylistEditor,
     /// Ratings known per rating key, from a track's metadata or a confirmed write.
@@ -546,7 +546,6 @@ pub struct App {
 
     pub picker: Option<Picker>,
     pub art_enabled: bool,
-    /// Hand the cover to mpv for Now Playing.
     pub now_playing_cover: bool,
     /// mpv's playing file has no cover yet.
     cover_due: bool,
@@ -728,7 +727,6 @@ impl App {
         let _ = self.mpv.tx.send(MpvCmd::SetVolume(self.volume));
     }
 
-    /// `:sleep 4294967295` would otherwise arm a timer for ~8000 years.
     const MAX_SLEEP_MINUTES: u32 = 1440;
 
     /// The epoch makes a cancelled or replaced timer harmless.

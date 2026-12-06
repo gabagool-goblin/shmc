@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MediaContainer size="2">
+<Hub title="Artists" type="artist" size="1">
+<Directory ratingKey="8735" key="/library/metadata/8735/children" type="artist" title="Northwind Sounds" librarySectionID="4" thumb="/library/metadata/8735/thumb/1791972453">
+</Directory>
+</Hub>
+<Hub title="Albums" type="album" size="1">
+<Directory ratingKey="20850" key="/library/metadata/20850/children" parentRatingKey="8735" type="album" title="Starfall!" parentTitle="Northwind Sounds" librarySectionID="4" year="2020">
+</Directory>
+</Hub>
+</MediaContainer>
