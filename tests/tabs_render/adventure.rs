@@ -42,7 +42,6 @@ fn detail(tracks: Vec<Track>) -> SearchDetail {
     }
 }
 
-/// Two stops, t2 and t5, picked on the Queue.
 fn two_stops(app: &mut App) {
     app.handle_msg(key('w'));
     app.queue.state.select(Some(5));
@@ -78,6 +77,7 @@ async fn p_adds_the_highlighted_track_from_each_kind_of_list() {
         album_key: None,
         artist_key: None,
         user_rating: None,
+        section: None,
     }];
     app.search.state.select(Some(0));
     app.handle_msg(key('w'));

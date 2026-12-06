@@ -5,7 +5,6 @@ use shmc::config::RatingStyle;
 use shmc::plex::models::{Artist, HitKind, SearchHit};
 use shmc::ui::app::BrowserCol;
 
-/// Three tracks with `t1` playing and highlighted, and writes allowed.
 async fn playing(style: RatingStyle) -> (TestApp, tokio::sync::mpsc::UnboundedReceiver<PlexCmd>) {
     let (mut app, plex) = new_app_with_plex().await;
     app.queue.items = (0..3).map(track).collect();
@@ -27,7 +26,6 @@ fn rates(plex: &mut tokio::sync::mpsc::UnboundedReceiver<PlexCmd>) -> Vec<(Strin
         .collect()
 }
 
-/// A digit answers the question, `0` clears.
 #[tokio::test]
 async fn five_style_digit_rates_and_zero_clears() {
     let (mut app, mut plex) = playing(RatingStyle::Five).await;
@@ -40,7 +38,6 @@ async fn five_style_digit_rates_and_zero_clears() {
     assert_eq!(rates(&mut plex), [("t1".to_string(), None)]);
 }
 
-/// A track change while the question is open does not redirect the answer.
 #[tokio::test]
 async fn open_question_rates_the_track_it_named() {
     let (mut app, mut plex) = playing(RatingStyle::Five).await;
@@ -51,7 +48,6 @@ async fn open_question_rates_the_track_it_named() {
     assert_eq!(rates(&mut plex), [("t1".to_string(), Some(6))]);
 }
 
-/// Any other key cancels and is not run as its own action.
 #[tokio::test]
 async fn other_key_cancels_the_question_and_is_swallowed() {
     let (mut app, mut plex) = playing(RatingStyle::Five).await;
@@ -62,7 +58,6 @@ async fn other_key_cancels_the_question_and_is_swallowed() {
     assert!(rates(&mut plex).is_empty());
 }
 
-/// One star: unrated is starred, anything rated is cleared, with no question.
 #[tokio::test]
 async fn one_style_toggles_without_asking() {
     let (mut app, mut plex) = playing(RatingStyle::One).await;
@@ -74,7 +69,6 @@ async fn one_style_toggles_without_asking() {
     assert_eq!(rates(&mut plex), [("t1".to_string(), None)]);
 }
 
-/// `r` rates the highlighted row and `R` the playing track.
 #[tokio::test]
 async fn r_rates_the_highlighted_track_and_shift_r_the_playing_one() {
     let (mut app, mut plex) = playing(RatingStyle::Five).await;
@@ -89,7 +83,6 @@ async fn r_rates_the_highlighted_track_and_shift_r_the_playing_one() {
     assert_eq!(rates(&mut plex), [("t2".to_string(), Some(8)), ("t1".to_string(), Some(4))]);
 }
 
-/// `r` works in the Browser's track column and only hints on an artist.
 #[tokio::test]
 async fn r_rates_a_browser_track_but_not_an_artist() {
     let (mut app, mut plex) = playing(RatingStyle::One).await;
@@ -113,7 +106,6 @@ async fn r_rates_a_browser_track_but_not_an_artist() {
     );
 }
 
-/// The confirmation names the track even when it is not in the queue.
 #[tokio::test]
 async fn confirmation_names_a_track_outside_the_queue() {
     let (mut app, _plex) = playing(RatingStyle::Five).await;
@@ -125,7 +117,6 @@ async fn confirmation_names_a_track_outside_the_queue() {
     assert!(app.status.contains("rated Elsewhere: ****"), "{}", app.status);
 }
 
-/// Writing off, the style off or nothing playing sends nothing.
 #[tokio::test]
 async fn refused_rating_sends_nothing() {
     let (mut app, mut plex) = playing(RatingStyle::Five).await;
@@ -151,7 +142,6 @@ fn title_row(app: &mut App, w: u16) -> Vec<char> {
     render(app, w, 30).lines().nth(1).unwrap().chars().collect()
 }
 
-/// Metadata and a confirmed write both change what the header shows.
 #[tokio::test]
 async fn header_follows_metadata_and_confirmed_writes() {
     let (mut app, _plex) = playing(RatingStyle::Five).await;
@@ -179,7 +169,6 @@ async fn one_star_style_shows_a_single_star() {
     assert!(row.contains("Starfall! 1 *") && !row.contains("**"), "{row}");
 }
 
-/// A fetched rating is not fetched again for another entry of the track.
 #[tokio::test]
 async fn known_rating_is_not_fetched_again() {
     let (mut app, mut plex) = playing(RatingStyle::Five).await;
@@ -197,7 +186,6 @@ async fn known_rating_is_not_fetched_again() {
     assert!(row.contains("***.."), "{row}");
 }
 
-/// The title keeps its column rated or not; the rating is dropped when it does not fit.
 #[tokio::test]
 async fn rating_never_moves_the_title() {
     // (width, whether the rating fits beside a short title)
@@ -227,7 +215,6 @@ async fn rating_never_moves_the_title() {
     }
 }
 
-/// The compact now-playing line has the rating in every border style, unless the title is cut.
 #[tokio::test]
 async fn compact_line_shows_the_rating_after_the_title() {
     use super::theme::{with_borders, LookGuard, STYLES};
@@ -249,7 +236,6 @@ async fn compact_line_shows_the_rating_after_the_title() {
     }
 }
 
-/// The cover metadata's title has the rating in compact only.
 #[tokio::test]
 async fn cover_metadata_shows_the_rating_in_compact_only() {
     let (mut app, _plex) = playing(RatingStyle::Five).await;
@@ -270,12 +256,10 @@ async fn cover_metadata_shows_the_rating_in_compact_only() {
     assert!(!row.contains('*'), "{row}");
 }
 
-/// The row that shows `title`, as text.
 fn row_of(screen: &str, title: &str) -> String {
     screen.lines().find(|l| l.contains(title)).unwrap_or_else(|| panic!("{title}\n{screen}")).into()
 }
 
-/// Track 0 rated 7 (four stars) and track 2 unrated, in every list a track is shown in.
 fn rated_lists(app: &mut App) {
     let rated = Track { user_rating: Some(7), ..track(0) };
     let list = || vec![rated.clone(), track(2)];
@@ -296,6 +280,7 @@ fn rated_lists(app: &mut App) {
         album_key: None,
         artist_key: None,
         user_rating: rating,
+        section: None,
     };
     app.search.hits = vec![hit(&rated, Some(7)), hit(&track(2), None)];
 }
@@ -311,7 +296,6 @@ fn search_detail(app: &mut App) {
     });
 }
 
-/// A rated track shows its rating after its title in every track list; an unrated one shows none.
 #[tokio::test]
 async fn every_track_list_shows_the_rating_after_the_title() {
     let (mut app, _plex) = playing(RatingStyle::Five).await;
@@ -328,7 +312,6 @@ async fn every_track_list_shows_the_rating_after_the_title() {
     assert!(!row_of(&screen, "Starfall! 2").contains('*'), "detail\n{screen}");
 }
 
-/// A rating set with `r` shows at once, and a cleared one hides the track's own.
 #[tokio::test]
 async fn rated_message_changes_the_queue_row() {
     let (mut app, _plex) = playing(RatingStyle::Five).await;
@@ -340,7 +323,6 @@ async fn rated_message_changes_the_queue_row() {
     assert!(!row_of(&render(&mut app, 120, 30), "Starfall! 0").contains('*'));
 }
 
-/// A long title is cut for the rating; a column too narrow for both drops it.
 #[tokio::test]
 async fn long_title_keeps_the_rating_and_a_narrow_column_drops_it() {
     let (mut app, _plex) = playing(RatingStyle::Five).await;
@@ -360,7 +342,6 @@ async fn long_title_keeps_the_rating_and_a_narrow_column_drops_it() {
     assert_eq!(rated, unrated);
 }
 
-/// `one` shows a single star and `off` none.
 #[tokio::test]
 async fn one_style_shows_a_star_and_off_shows_none() {
     let (mut app, _plex) = playing(RatingStyle::One).await;
@@ -371,7 +352,6 @@ async fn one_style_shows_a_star_and_off_shows_none() {
     assert!(!row_of(&render(&mut app, 120, 30), "Starfall! 0").contains('*'));
 }
 
-/// The playing row's rating takes the row's style; an ordinary row's is dim.
 #[tokio::test]
 async fn rating_is_dim_except_on_the_playing_row() {
     let (mut app, _plex) = playing(RatingStyle::Five).await;

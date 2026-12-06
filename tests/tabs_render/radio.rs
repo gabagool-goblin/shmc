@@ -8,7 +8,6 @@ use std::collections::HashSet;
 
 type Plex = tokio::sync::mpsc::UnboundedReceiver<PlexCmd>;
 
-/// `(key, seed, label)` of every radio request sent.
 fn requests(plex: &mut Plex) -> Vec<(String, RadioSeed, String)> {
     sent(plex)
         .into_iter()
@@ -19,7 +18,6 @@ fn requests(plex: &mut Plex) -> Vec<(String, RadioSeed, String)> {
         .collect()
 }
 
-/// The Browser with one artist and one album, the artist column in focus.
 async fn on_browser() -> (TestApp, Plex) {
     let (mut app, plex) = new_app_with_plex().await;
     app.allow_writes = true;
@@ -53,7 +51,6 @@ fn loaded(key: &str) -> Msg {
     loaded_n(key, 2)
 }
 
-/// A radio of `n` tracks, t10 on, from play queue 9.
 fn loaded_n(key: &str, n: usize) -> Msg {
     let tracks: Vec<_> = (10..10 + n).map(track).collect();
     let queue = RadioQueue { id: "9".into(), last: format!("q{}", 9 + n), seed: seed() };
@@ -113,6 +110,7 @@ async fn s_on_search_hits_asks_for_tracks_and_artists_only() {
         album_key: None,
         artist_key: None,
         user_rating: None,
+        section: None,
     };
     app.search.hits =
         vec![hit(HitKind::Track, "s1"), hit(HitKind::Artist, "s2"), hit(HitKind::Album, "s3")];
@@ -130,7 +128,6 @@ async fn s_on_search_hits_asks_for_tracks_and_artists_only() {
     );
 }
 
-/// The tracks open in the Search tab, and Esc goes back to where `s` was pressed.
 #[tokio::test]
 async fn found_tracks_open_in_the_search_tab_and_esc_goes_back() {
     let (mut app, _plex) = on_browser().await;
@@ -147,7 +144,6 @@ async fn found_tracks_open_in_the_search_tab_and_esc_goes_back() {
     assert_eq!(app.tab, Tab::Browser);
 }
 
-/// A reply is dropped once another list request has replaced the radio one.
 #[tokio::test]
 async fn reply_for_a_request_no_longer_pending_is_ignored() {
     let (mut app, _plex) = on_browser().await;
@@ -160,7 +156,6 @@ async fn reply_for_a_request_no_longer_pending_is_ignored() {
     assert_eq!(app.tab, Tab::Browser);
 }
 
-/// `(seq, queue, skip)` of every read for more tracks.
 fn reads(plex: &mut Plex) -> Vec<(u64, RadioQueue, HashSet<String>)> {
     sent(plex)
         .into_iter()
@@ -175,7 +170,6 @@ fn more(seq: u64, result: ReadOn) -> Msg {
     reply(seq, QueueOutcome::RadioMore { id: "9".into(), result })
 }
 
-/// A radio of `n` tracks from the Browser, played from the top of its Search list.
 async fn radio_playing(n: usize) -> (TestApp, Plex) {
     let (mut app, plex) = on_browser().await;
     app.handle_msg(key('s'));
@@ -184,7 +178,6 @@ async fn radio_playing(n: usize) -> (TestApp, Plex) {
     (app, plex)
 }
 
-/// A Search album list, which is not a radio.
 fn open_album(app: &mut App) {
     let mut state = ratatui::widgets::TableState::default();
     state.select(Some(0));

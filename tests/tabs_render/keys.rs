@@ -7,7 +7,6 @@ fn key_table(text: &str) -> KeyTable {
     toml::from_str::<shmc::config::Config>(text).unwrap().keys
 }
 
-/// Up on the first row jumps to the last, and down on the last to the first.
 #[tokio::test]
 async fn arrow_keys_wrap_at_list_ends() {
     let mut app = new_app().await;
@@ -29,7 +28,6 @@ async fn arrow_keys_wrap_at_list_ends() {
     assert_eq!(app.queue.state.selected(), Some(5), "k wraps too");
 }
 
-/// The next key press drops the status, but not one that press sets itself.
 #[tokio::test]
 async fn status_clears_on_next_key() {
     let mut app = new_app().await;
@@ -51,7 +49,6 @@ fn ctrl(c: char) -> Msg {
     Msg::Key(Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)))
 }
 
-/// Ctrl-C quits even while typing, and a Ctrl-letter is never text.
 #[tokio::test]
 async fn ctrl_c_quits_while_typing() {
     for mode in ["search", "filter", "command"] {
@@ -79,7 +76,6 @@ async fn ctrl_c_quits_while_typing() {
     }
 }
 
-/// `nan` and `inf` parse as floats; volume must never become NaN.
 #[tokio::test]
 async fn vol_and_seek_reject_non_finite_numbers() {
     let mut app = new_app().await;
@@ -91,7 +87,6 @@ async fn vol_and_seek_reject_non_finite_numbers() {
     }
 }
 
-/// Error text can carry a stream URL; the status must not show its token.
 #[tokio::test]
 async fn status_never_shows_a_token() {
     let mut app = new_app().await;
@@ -100,7 +95,6 @@ async fn status_never_shows_a_token() {
     assert!(app.status.contains("failed"));
 }
 
-/// The prompt draws its own colon, so `:pause` must run without it in the buffer.
 #[tokio::test]
 async fn colon_commands_accept_the_prompt_prefix() {
     let mut app = new_app().await;
@@ -177,7 +171,6 @@ async fn colon_commands_cover_playback_modes_and_tabs() {
     assert_eq!(app.tab, Tab::Help);
 }
 
-/// A key press after the prompt timed out belongs to the list, not the old question.
 #[tokio::test]
 async fn key_after_expired_prompt_not_swallowed() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -211,7 +204,6 @@ async fn key_after_expired_prompt_not_swallowed() {
     assert!(resolve_seqs(&mut plex).is_empty(), "an expired question must not queue anything");
 }
 
-/// `g <letter>` in Help has nothing to jump to and reports no miss.
 #[tokio::test]
 async fn g_letter_in_help_says_nothing() {
     let mut app = new_app().await;
@@ -262,7 +254,6 @@ async fn hints_name_rebound_keys() {
     assert!(app.status.contains("Z adds all"), "{:?}", app.status);
 }
 
-/// Newlines in a title or error are escaped; the status is one line.
 #[tokio::test]
 async fn status_message_stays_on_one_line() {
     let mut app = new_app().await;
@@ -368,7 +359,6 @@ async fn paste_with_no_focus_changes_nothing() {
         app.browser.artists.filter.text = "Northwind".into();
         app.search.input = "kept".into();
 
-        // `/` and `\r` in the paste must not start a filter or a search
         app.handle_msg(Msg::Paste("/night\r".into()));
 
         assert_eq!(app.browser.artists.filter.text, "Northwind", "{tab:?}");
@@ -392,7 +382,6 @@ async fn pasted_control_characters_are_text_not_actions() {
 
     app.handle_msg(Msg::Paste("a\rb\u{1b}[A".into()));
 
-    // `\r` must not run the search, Esc must not defocus
     assert_eq!(app.search.input, "a\rb\u{1b}[A");
     assert!(app.search.last_query.is_empty());
     assert!(app.search.focused);
@@ -450,7 +439,6 @@ async fn g_letter_jumps_to_first_matching_title() {
     assert_eq!(app.status, "jump: A");
     assert!(plex_rx.try_recv().is_err(), "'g a' must not append the selection");
 
-    // likewise 'c' (loop-file)
     app.handle_msg(key('g'));
     app.handle_msg(key('c'));
     assert_eq!(app.browser.artists.state.selected(), Some(3));
@@ -477,7 +465,6 @@ async fn sleep_timer_cycles_and_pauses_at_deadline() {
     app.handle_msg(key('t'));
     assert!(app.sleep_timer_label().is_none());
 
-    // firing the posted timer pauses playback and clears it
     app.queue.items = (0..3).map(track).collect();
     app.current = Some(1);
     app.stopped = false;
@@ -492,7 +479,6 @@ async fn sleep_timer_cycles_and_pauses_at_deadline() {
     assert!(app.sleep_timer_label().is_none());
 }
 
-/// `g` only steals letters: `g 2` still switches tabs and `gg` is still Top.
 #[tokio::test]
 async fn g_keeps_non_letter_bindings() {
     let mut app = new_app().await;
@@ -520,7 +506,6 @@ async fn g_keeps_non_letter_bindings() {
     assert_eq!(app.playlists.list.state.selected(), Some(0), "'gg' goes to the top");
 }
 
-/// A timer that fires while paused leaves the track paused.
 #[tokio::test]
 async fn sleep_timer_keeps_a_paused_track_paused() {
     let mut app = new_app().await;
@@ -538,7 +523,6 @@ async fn sleep_timer_keeps_a_paused_track_paused() {
     assert!(app.paused && !app.stopped);
 }
 
-/// The `:` line, the filter and the search input keep the caret and the tail in view.
 #[tokio::test]
 async fn long_prompt_keeps_caret_and_tail_visible() {
     for (open, tab) in [(':', Tab::Queue), ('/', Tab::Queue), ('/', Tab::Search)] {
@@ -554,7 +538,6 @@ async fn long_prompt_keeps_caret_and_tail_visible() {
     }
 }
 
-/// `o` finds the playing track in Discover's tracks, a Search list and the results.
 #[tokio::test]
 async fn o_finds_the_playing_track_in_discover_and_search() {
     let mut app = new_app().await;
@@ -596,6 +579,7 @@ async fn o_finds_the_playing_track_in_discover_and_search() {
             album_key: None,
             artist_key: None,
             user_rating: None,
+            section: None,
         })
         .collect();
     app.search.state.select(Some(0));

@@ -177,6 +177,7 @@ impl App {
                 }
             }
             Msg::PlaylistEdited(reply) => self.playlist_edited(reply),
+            Msg::AddTracksResolved { epoch, result } => self.add_tracks_resolved(epoch, result),
             Msg::PlaylistMoveDue { epoch } => self.move_due(epoch),
             Msg::PlaylistItemsLoaded { rating_key, tracks } => {
                 if self.playlists.tracks_for.as_deref() == Some(rating_key.as_str())
@@ -415,7 +416,6 @@ impl App {
                     match pos {
                         Some(p) if p >= 0 => {
                             let p = p as usize;
-                            // stale after a consume; `current` must not point past the end
                             if p >= self.queue.items.len() {
                                 return;
                             }
@@ -660,7 +660,6 @@ mod tests {
         app.handle_msg(Msg::ArtReady { thumb_path: thumb(0), img: cover(), file: None });
         play_pos(&mut app, 1);
         assert_eq!(loads(&mut plex_rx), [thumb(1)]);
-        // back on the cover that is showing, then the other one lands too late
         play_pos(&mut app, 0);
         app.handle_msg(Msg::ArtReady { thumb_path: thumb(1), img: cover(), file: None });
         play_pos(&mut app, 1);

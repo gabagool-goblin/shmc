@@ -3,7 +3,7 @@ use ratatui::backend::TestBackend;
 use shmc::plex::playlist_edit::{
     AddOutcome, After, Change, EditReply, PlaylistEdit, RemoveOutcome, RestoreItem, RestoreOutcome,
 };
-use shmc::ui::app::BrowserCol;
+use shmc::ui::app::{AddKind, BrowserCol};
 
 pub(super) type Plex = tokio::sync::mpsc::UnboundedReceiver<PlexCmd>;
 
@@ -645,4 +645,191 @@ async fn a_playlist_gone_from_the_server_reloads_the_list() {
     assert!(app.status.contains("no longer on the server"), "{}", app.status);
     assert!(sent(&mut plex).iter().any(|c| matches!(c, PlexCmd::LoadPlaylists)));
     assert_eq!(app.playlists.list.items[1].title, "Night Mix 01");
+}
+
+fn on_album(app: &mut App, key: &str, title: &str) {
+    app.tab = Tab::Browser;
+    app.browser.focus = BrowserCol::Albums;
+    app.browser.albums.items = vec![super::discover::album(key, title, "Artist", 2001)];
+    app.browser.albums.state.select(Some(0));
+}
+
+fn resolved(epoch: u64, keys: &[&str]) -> Msg {
+    Msg::AddTracksResolved { epoch, result: Ok(keys.iter().map(|k| k.to_string()).collect()) }
+}
+
+fn resolve_requests(plex: &mut Plex) -> Vec<(u64, String, AddKind, Option<String>)> {
+    sent(plex)
+        .into_iter()
+        .filter_map(|c| match c {
+            PlexCmd::ResolveAddTracks { epoch, key, kind, section } => {
+                Some((epoch, key, kind, section))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn on_artist_hit(app: &mut App, section: Option<&str>) {
+    app.tab = Tab::Search;
+    app.search.hits = vec![shmc::plex::models::SearchHit {
+        kind: shmc::plex::models::HitKind::Artist,
+        rating_key: "ar4".into(),
+        title: String::new(),
+        artist: "Northwind Sounds".into(),
+        subtitle: String::new(),
+        duration_ms: None,
+        album_key: None,
+        artist_key: None,
+        user_rating: None,
+        section: section.map(Into::into),
+    }];
+    app.search.state.select(Some(0));
+}
+
+#[tokio::test]
+async fn add_on_an_album_row_opens_the_picker_and_waits_for_the_tracks() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    on_album(&mut app, "al7", "Evening Satellite");
+    run_cmd(&mut app, "add");
+    let asked = resolve_requests(&mut plex);
+    let [(epoch, key, kind, section)] = &asked[..] else { panic!("{asked:?}") };
+    assert_eq!((key.as_str(), *kind, section), ("al7", AddKind::Album, &None));
+    assert!(app.playlist_picker().is_some(), "the picker waited for the tracks");
+    keys(&mut app, "night");
+    app.handle_msg(enter());
+    assert!(edits(&mut plex).is_empty(), "added before the tracks were known");
+    assert!(app.status.contains("still reading the album"), "{}", app.status);
+    assert!(app.playlist_picker().is_some());
+    app.handle_msg(resolved(*epoch, &["t9", "t3", "t5"]));
+    app.handle_msg(enter());
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Add { id, keys, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!((id.as_str(), keys.as_slice()), ("p2", &["t9", "t3", "t5"].map(String::from)[..]));
+}
+
+#[tokio::test]
+async fn closing_the_picker_during_the_read_drops_the_reply() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    on_album(&mut app, "al7", "Evening Satellite");
+    run_cmd(&mut app, "add");
+    let epoch = resolve_requests(&mut plex)[0].0;
+    app.handle_msg(key_code(KeyCode::Esc));
+    app.handle_msg(resolved(epoch, &["t1"]));
+    assert!(app.playlist_picker().is_none());
+    assert!(edits(&mut plex).is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_read_closes_the_picker() {
+    let (mut app, _plex) = writable_app().await;
+    with_playlists(&mut app);
+    on_album(&mut app, "al7", "Evening Satellite");
+    run_cmd(&mut app, "add");
+    app.handle_msg(Msg::AddTracksResolved { epoch: 1, result: Err("reading album: down".into()) });
+    assert!(app.playlist_picker().is_none());
+    assert!(app.status.contains("reading album: down"), "{}", app.status);
+}
+
+#[tokio::test]
+async fn add_by_name_on_an_artist_hit_adds_without_opening_anything() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    on_artist_hit(&mut app, Some("4"));
+    run_cmd(&mut app, "add road trip");
+    let asked = resolve_requests(&mut plex);
+    let [(epoch, key, kind, section)] = &asked[..] else { panic!("{asked:?}") };
+    assert_eq!((key.as_str(), *kind), ("ar4", AddKind::Artist));
+    assert_eq!(section.as_deref(), Some("4"));
+    assert!(edits(&mut plex).is_empty());
+    app.search.focused = true;
+    keys(&mut app, "zz");
+    app.handle_msg(resolved(*epoch, &["t1", "t2"]));
+    assert!(app.playlist_picker().is_none());
+    assert_eq!(app.search.input, "zz");
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Add { id, keys, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!((id.as_str(), keys.as_slice()), ("p1", &["t1", "t2"].map(String::from)[..]));
+}
+
+#[tokio::test]
+async fn add_by_an_unknown_name_asks_before_reading_then_creates() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    on_artist_hit(&mut app, None);
+    run_cmd(&mut app, "add Brand New");
+    assert!(sent(&mut plex).is_empty(), "read before the question was answered");
+    app.handle_msg(key('y'));
+    let asked = resolve_requests(&mut plex);
+    let [(epoch, ..)] = &asked[..] else { panic!("{asked:?}") };
+    app.handle_msg(resolved(*epoch, &["t4", "t5"]));
+    let created = last_sent(&mut plex, |c| match c {
+        PlexCmd::SavePlaylist { name, keys } => Some((name, keys)),
+        _ => None,
+    });
+    assert_eq!(created, Some(("Brand New".to_string(), vec!["t4".to_string(), "t5".to_string()])));
+}
+
+#[tokio::test]
+async fn a_named_read_holds_other_playlist_changes_and_still_lands() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    app.queue.items = (0..2).map(track).collect();
+    on_album(&mut app, "al7", "Evening Satellite");
+    run_cmd(&mut app, "add road trip");
+    let epoch = resolve_requests(&mut plex)[0].0;
+    run_cmd(&mut app, "add");
+    run_cmd(&mut app, "save Later");
+    assert!(app.playlist_picker().is_none());
+    assert!(sent(&mut plex).is_empty());
+    app.handle_msg(resolved(epoch, &["t1"]));
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Add { id, keys, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!((id.as_str(), keys.as_slice()), ("p1", &["t1".to_string()][..]));
+}
+
+#[tokio::test]
+async fn quitting_during_a_named_read_still_adds_the_tracks() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    on_album(&mut app, "al7", "Evening Satellite");
+    run_cmd(&mut app, "add road trip");
+    let epoch = resolve_requests(&mut plex)[0].0;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    tx.send(resolved(epoch, &["t1"])).unwrap();
+    app.finish_playlist_edits(&mut rx, std::time::Duration::from_millis(300));
+    let sent = edits(&mut plex);
+    assert!(matches!(&sent[..], [PlaylistEdit::Add { .. }]), "{sent:?}");
+}
+
+#[tokio::test]
+async fn picker_title_names_the_album_and_shortens_it_to_fit() {
+    for (w, h, name, whole) in [
+        (80, 30, "Evening Satellite", true),
+        (80, 30, "An Extremely Long Album Title That Cannot Fit The Box", false),
+        (30, 50, "Evening Satellite", false),
+    ] {
+        let (mut app, _plex) = writable_app().await;
+        with_playlists(&mut app);
+        on_album(&mut app, "al7", name);
+        run_cmd(&mut app, "add");
+        let terminal = picker_frame(&mut app, w, h);
+        let (x, y) = locate(&terminal, " Add ").unwrap_or_else(|| panic!("{w}x{h}: no title"));
+        let screen = flatten(&terminal);
+        let line = screen.lines().nth(y as usize).unwrap();
+        let title: String = line
+            .chars()
+            .skip(x as usize)
+            .take_while(|&c| !['─', '╮', '┐', '╗'].contains(&c))
+            .collect();
+        assert!(title.ends_with(" to "), "{w}x{h}: {title:?} lost its ending");
+        assert_eq!(title.contains(name), whole, "{w}x{h}: {title:?}");
+        if !whole {
+            assert!(title.contains('…'), "{w}x{h}: {title:?} was cut without an ellipsis");
+        }
+        let after: String = line.chars().skip(x as usize).collect();
+        assert!(after.contains(['╮', '┐', '╗']), "{w}x{h}: the title runs past the corner");
+    }
 }

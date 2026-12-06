@@ -1,6 +1,6 @@
 use super::{Pane, Row, TracksSource};
 use crate::plex::discover::ShelfItems;
-use crate::ui::app::{App, Confirm, ListRef, QueueAction};
+use crate::ui::app::{AddKind, App, Confirm, ListRef, QueueAction};
 
 impl App {
     pub(in crate::ui::app) fn activate_section(&mut self) {
@@ -45,6 +45,22 @@ impl App {
         let (key, name) = (key.clone(), pane.name.clone());
         let total = u32::try_from(pane.total).ok();
         self.queue_playlist_track(key, name, total, real, &track, action);
+    }
+
+    pub(in crate::ui::app) fn highlighted_discover_collection(
+        &self,
+    ) -> Option<(AddKind, String, String)> {
+        let real = self.real_at(ListRef::DItems)?;
+        let Pane::Items(pane) = &self.discover.pane else { return None };
+        match &pane.items {
+            ShelfItems::Albums(v) => {
+                v.get(real).map(|a| (AddKind::Album, a.rating_key.clone(), a.title.clone()))
+            }
+            ShelfItems::Artists(v) => {
+                v.get(real).map(|a| (AddKind::Artist, a.rating_key.clone(), a.title.clone()))
+            }
+            _ => None,
+        }
     }
 
     pub(in crate::ui::app) fn add_discover_item(&mut self, action: QueueAction) {
