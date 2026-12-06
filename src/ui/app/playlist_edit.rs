@@ -1,4 +1,4 @@
-//! Editing Plex playlists: the `:add` picker and the replies to changes.
+//! Creating and editing Plex playlists: `:save`, the `:add` picker and the replies to changes.
 
 use super::input::has_ctrl_or_alt;
 use super::playlist_move::Moves;
@@ -246,6 +246,24 @@ impl App {
             _ => self.transient("cancelled".into()),
         }
         true
+    }
+
+    pub(super) fn save_queue_as_playlist(&mut self, name: &str) {
+        if self.queue.items.is_empty() {
+            self.transient_err("the queue is empty".into());
+            return;
+        }
+        if self.refuse_while_loading() {
+            return;
+        }
+        if self.saving {
+            self.transient_err("a save is already running".into());
+            return;
+        }
+        let keys = self.queue.items.iter().map(|t| t.rating_key.clone()).collect();
+        self.saving = true;
+        let _ = self.plex.tx.send(PlexCmd::SavePlaylist { name: name.to_string(), keys });
+        self.transient("saving playlist…".into());
     }
 
     fn create_playlist(&mut self, name: String, keys: Vec<String>) {
