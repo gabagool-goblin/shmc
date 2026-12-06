@@ -9,7 +9,11 @@ All notable changes to shmc are documented here. The format follows
 ### Added
 
 - On Linux, shmc shows in the desktop's media controls over MPRIS: the media keys, play, pause, next, previous, stop and seeking work, and the playing track shows with its cover.
-- Playlists can be edited: `:add` adds tracks through a picker or by name, `d` and `u` in the Playlists tab remove tracks and put them back, `J` and `K` move them, and `:rename` and `:delete` rename and delete a playlist.
+- Playlists can be edited: `:add` adds tracks through a picker or by name, `d` and `u` in the Playlists tab remove tracks and put them back, `J` and `K` move them, and `:rename` and `:delete` rename and delete a playlist (needs `plex.allow_writes`).
+
+### Changed
+
+- `:save` needs `plex.allow_writes`.
 
 ### Fixed
 

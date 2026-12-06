@@ -165,9 +165,9 @@ Press `:` to open the command line.
 
 `:save` saves the entire queue in its current order, even when filtered. It only creates playlists; existing playlists are never overwritten or deleted. Duplicate names are rejected. Plex playlists store each track once, so repeated tracks are omitted.
 
-`:add` adds the highlighted track, or the `v` range, to a playlist. Without a name it opens a picker: type to filter, `Enter` adds and `Esc` cancels. Its first row creates a new playlist, named by what you typed or by a name it asks for. With a name, `:add` takes an exact match in any case and offers to create the playlist if there is none. Tracks the playlist already has are skipped, and smart playlists can't be added to. Editing a playlist never changes the queue and doesn't need `plex.allow_writes`.
+`:add` adds the highlighted track, or the `v` range, to a playlist. Without a name it opens a picker: type to filter, `Enter` adds and `Esc` cancels. Its first row creates a new playlist, named by what you typed or by a name it asks for. With a name, `:add` takes an exact match in any case and offers to create the playlist if there is none. Tracks the playlist already has are skipped, and smart playlists can't be added to. Editing a playlist never changes the queue.
 
-In the Playlists tab, `d` removes the highlighted track, or the `v` range, from the open playlist, and `u` undoes the last removal, putting the tracks back where they were. `J` and `K` move the highlighted track down and up; shmc saves the new order once you stop pressing. None of them work on a smart playlist or while a playlist is loading into the queue. `:rename` and `:delete` act on the highlighted playlist, or on the open one while its tracks have focus; smart playlists can be renamed and deleted.
+In the Playlists tab, `d` removes the highlighted track, or the `v` range, from the open playlist, and `u` undoes the last removal, putting the tracks back where they were. `J` and `K` move the highlighted track down and up; shmc saves the new order once you stop pressing. None of them work on a smart playlist or while a playlist is loading into the queue. `:rename` and `:delete` act on the highlighted playlist, or on the open one while its tracks have focus; smart playlists can be renamed and deleted. All of these, and `:save`, need `plex.allow_writes`.
 
 ## Changing keys
 

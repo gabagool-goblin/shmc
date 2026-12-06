@@ -7,6 +7,12 @@ use shmc::ui::app::BrowserCol;
 
 pub(super) type Plex = tokio::sync::mpsc::UnboundedReceiver<PlexCmd>;
 
+pub(super) async fn writable_app() -> (TestApp, Plex) {
+    let (mut app, plex) = new_app_with_plex().await;
+    app.allow_writes = true;
+    (app, plex)
+}
+
 pub(super) fn edits(plex: &mut Plex) -> Vec<PlaylistEdit> {
     sent(plex)
         .into_iter()
@@ -36,8 +42,25 @@ fn labels(app: &App) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn picker_adds_the_visual_range_to_the_chosen_playlist() {
+async fn without_allow_writes_no_playlist_change_reaches_plex() {
     let (mut app, mut plex) = new_app_with_plex().await;
+    queue_with_cursor(&mut app, 3, 0);
+    run_cmd(&mut app, "save Road trip");
+    run_cmd(&mut app, "add");
+    assert!(app.playlist_picker().is_none());
+    open_playlist(&mut app, false, 3);
+    keys(&mut app, "dJKu");
+    run_cmd(&mut app, "rename Night");
+    run_cmd(&mut app, "delete");
+    assert!(app.status.contains("read-only"), "{}", app.status);
+    app.handle_msg(key('y'));
+    assert_eq!(playlist_keys(&app), ["t0", "t1", "t2"]);
+    assert!(sent(&mut plex).is_empty());
+}
+
+#[tokio::test]
+async fn picker_adds_the_visual_range_to_the_chosen_playlist() {
+    let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);
     queue_with_cursor(&mut app, 6, 1);
     keys(&mut app, "vjj");
@@ -55,7 +78,7 @@ async fn picker_adds_the_visual_range_to_the_chosen_playlist() {
 
 #[tokio::test]
 async fn picker_lists_recently_changed_playlists_first() {
-    let (mut app, _plex) = new_app_with_plex().await;
+    let (mut app, _plex) = writable_app().await;
     with_playlists(&mut app);
     app.playlists.list.items[0].updated_at = Some(100);
     app.playlists.list.items[1].updated_at = Some(200);
@@ -67,7 +90,7 @@ async fn picker_lists_recently_changed_playlists_first() {
 
 #[tokio::test]
 async fn picker_row_zero_creates_a_playlist_named_by_what_was_typed() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);
     queue_with_cursor(&mut app, 3, 2);
     run_cmd(&mut app, "add");
@@ -84,7 +107,7 @@ async fn picker_row_zero_creates_a_playlist_named_by_what_was_typed() {
 
 #[tokio::test]
 async fn picker_asks_for_a_name_when_none_was_typed() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);
     queue_with_cursor(&mut app, 3, 0);
     run_cmd(&mut app, "add");
@@ -103,7 +126,7 @@ async fn picker_asks_for_a_name_when_none_was_typed() {
 
 #[tokio::test]
 async fn add_by_name_matches_any_case() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);
     queue_with_cursor(&mut app, 3, 1);
     run_cmd(&mut app, "add night DRIVE");
@@ -114,7 +137,7 @@ async fn add_by_name_matches_any_case() {
 
 #[tokio::test]
 async fn add_by_unknown_name_creates_it_after_y() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);
     queue_with_cursor(&mut app, 3, 1);
     run_cmd(&mut app, "add Brand New");
@@ -129,7 +152,7 @@ async fn add_by_unknown_name_creates_it_after_y() {
 
 #[tokio::test]
 async fn add_by_unknown_name_cancels_on_another_key() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);
     queue_with_cursor(&mut app, 3, 1);
     run_cmd(&mut app, "add Brand New");
@@ -139,7 +162,7 @@ async fn add_by_unknown_name_cancels_on_another_key() {
 
 #[tokio::test]
 async fn add_by_the_name_of_a_smart_playlist_sends_nothing() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);
     queue_with_cursor(&mut app, 3, 1);
     run_cmd(&mut app, "add road mix");
@@ -149,7 +172,7 @@ async fn add_by_the_name_of_a_smart_playlist_sends_nothing() {
 
 #[tokio::test]
 async fn a_second_change_waits_for_the_first() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);
     queue_with_cursor(&mut app, 3, 1);
     run_cmd(&mut app, "add Road Trip");
@@ -168,7 +191,7 @@ async fn a_second_change_waits_for_the_first() {
 
 #[tokio::test]
 async fn added_tracks_update_the_count_the_order_and_the_open_preview() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);
     app.playlists.preview_cache.insert("p2".into(), vec![track(0)]);
     app.playlists.tracks_for = Some("p2".into());
@@ -199,6 +222,7 @@ fn picker_frame(app: &mut App, w: u16, h: u16) -> Terminal<TestBackend> {
 async fn picker_beside_the_cover_is_whole_and_leaves_the_art_alone() {
     for (w, h) in [(80, 30), (60, 24), (40, 50), (120, 40)] {
         let (mut app, _) = app_with_cover().await;
+        app.allow_writes = true;
         with_playlists(&mut app);
         queue_with_cursor(&mut app, 3, 1);
         run_cmd(&mut app, "add");
@@ -218,7 +242,7 @@ async fn picker_beside_the_cover_is_whole_and_leaves_the_art_alone() {
 
 #[tokio::test]
 async fn picker_on_another_tab_sits_in_the_bottom_right_corner() {
-    let (mut app, _plex) = new_app_with_plex().await;
+    let (mut app, _plex) = writable_app().await;
     with_playlists(&mut app);
     app.tab = Tab::Browser;
     app.browser.focus = BrowserCol::Tracks;
@@ -236,7 +260,7 @@ async fn picker_on_another_tab_sits_in_the_bottom_right_corner() {
 #[tokio::test]
 async fn picker_shows_its_own_errors_in_the_prompt_line() {
     for (w, h) in [(80, 30), (40, 24)] {
-        let (mut app, _plex) = new_app_with_plex().await;
+        let (mut app, _plex) = writable_app().await;
         with_playlists(&mut app);
         queue_with_cursor(&mut app, 3, 0);
         run_cmd(&mut app, "add");
@@ -279,7 +303,7 @@ pub(super) fn playlist_keys(app: &App) -> Vec<String> {
 
 #[tokio::test]
 async fn d_removes_the_selected_rows_of_a_filtered_list_by_item_id() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 30);
     let titles: Vec<String> = app.playlists.tracks.items.iter().map(|t| t.title.clone()).collect();
     app.playlists.tracks.filter.text = "Starfall! 2".into();
@@ -296,7 +320,7 @@ async fn d_removes_the_selected_rows_of_a_filtered_list_by_item_id() {
 
 #[tokio::test]
 async fn d_on_one_row_removes_that_row() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 5);
     keys(&mut app, "jjd");
     let sent = edits(&mut plex);
@@ -306,7 +330,7 @@ async fn d_on_one_row_removes_that_row() {
 
 #[tokio::test]
 async fn d_is_refused_on_a_smart_playlist() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, true, 5);
     keys(&mut app, "d");
     assert!(sent(&mut plex).is_empty());
@@ -314,7 +338,7 @@ async fn d_is_refused_on_a_smart_playlist() {
 
 #[tokio::test]
 async fn d_is_refused_while_a_playlist_loads_into_the_queue() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     on_playlist(&mut app, 0);
     app.handle_msg(enter());
     let seq = resolve_seqs(&mut plex).pop().expect("a playlist request");
@@ -334,7 +358,7 @@ async fn d_is_refused_while_a_playlist_loads_into_the_queue() {
 
 #[tokio::test]
 async fn u_is_refused_while_a_playlist_loads_into_the_queue() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     on_playlist(&mut app, 0);
     app.handle_msg(enter());
     let seq = resolve_seqs(&mut plex).pop().expect("a playlist request");
@@ -355,7 +379,7 @@ async fn u_is_refused_while_a_playlist_loads_into_the_queue() {
 
 #[tokio::test]
 async fn d_is_refused_while_another_change_runs() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 5);
     keys(&mut app, "dd");
     assert_eq!(edits(&mut plex).len(), 1);
@@ -363,7 +387,7 @@ async fn d_is_refused_while_another_change_runs() {
 
 #[tokio::test]
 async fn removal_reply_drops_the_rows_and_fixes_the_counts() {
-    let (mut app, _plex) = new_app_with_plex().await;
+    let (mut app, _plex) = writable_app().await;
     open_playlist(&mut app, false, 7);
     app.playlists.tracks.state.select(Some(4));
     app.handle_msg(removed(&["i1", "i2", "i4"], None));
@@ -375,7 +399,7 @@ async fn removal_reply_drops_the_rows_and_fixes_the_counts() {
 
 #[tokio::test]
 async fn partial_removal_drops_only_what_went() {
-    let (mut app, _plex) = new_app_with_plex().await;
+    let (mut app, _plex) = writable_app().await;
     open_playlist(&mut app, false, 4);
     app.handle_msg(removed(&["i1"], Some("Plex returned HTTP 500")));
     assert_eq!(playlist_keys(&app), ["t0", "t2", "t3"]);
@@ -384,7 +408,7 @@ async fn partial_removal_drops_only_what_went() {
 
 #[tokio::test]
 async fn u_puts_the_last_removal_back_where_it_was() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 7);
     app.handle_msg(removed(&["i1", "i2", "i4"], None));
     keys(&mut app, "u");
@@ -404,7 +428,7 @@ async fn u_puts_the_last_removal_back_where_it_was() {
 
 #[tokio::test]
 async fn u_at_the_top_anchors_to_the_top() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 3);
     app.handle_msg(removed(&["i0"], None));
     keys(&mut app, "u");
@@ -415,7 +439,7 @@ async fn u_at_the_top_anchors_to_the_top() {
 
 #[tokio::test]
 async fn u_undoes_one_removal_once() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 5);
     keys(&mut app, "u");
     assert!(sent(&mut plex).is_empty(), "nothing was removed");
@@ -437,7 +461,7 @@ async fn u_undoes_one_removal_once() {
 
 #[tokio::test]
 async fn put_back_refreshes_the_open_playlist() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 5);
     app.handle_msg(removed(&["i1"], None));
     app.handle_msg(Msg::PlaylistEdited(EditReply::Restored {
@@ -456,7 +480,7 @@ async fn put_back_refreshes_the_open_playlist() {
 
 #[tokio::test]
 async fn a_put_back_that_changed_nothing_can_be_tried_again() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 5);
     app.handle_msg(removed(&["i1"], None));
     keys(&mut app, "u");
@@ -477,7 +501,7 @@ async fn a_put_back_that_changed_nothing_can_be_tried_again() {
 
 #[tokio::test]
 async fn reloading_the_open_playlist_after_an_edit_keeps_the_cursor() {
-    let (mut app, _plex) = new_app_with_plex().await;
+    let (mut app, _plex) = writable_app().await;
     open_playlist(&mut app, false, 5);
     app.playlists.tracks.state.select(Some(3));
     app.handle_msg(removed(&["i1"], None));
@@ -505,7 +529,7 @@ fn deleted_reply(id: &str, name: &str, outcome: Change) -> Msg {
 
 #[tokio::test]
 async fn rename_sends_the_highlighted_playlist_and_the_new_name() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     on_playlist(&mut app, 1);
     run_cmd(&mut app, "rename Late  Drive");
     let sent = edits(&mut plex);
@@ -515,7 +539,7 @@ async fn rename_sends_the_highlighted_playlist_and_the_new_name() {
 
 #[tokio::test]
 async fn rename_to_another_playlists_name_sends_nothing() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     on_playlist(&mut app, 1);
     run_cmd(&mut app, "rename night MIX 02");
     assert!(sent(&mut plex).is_empty());
@@ -524,7 +548,7 @@ async fn rename_to_another_playlists_name_sends_nothing() {
 
 #[tokio::test]
 async fn rename_and_delete_only_work_in_the_playlists_tab() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     on_playlist(&mut app, 1);
     app.tab = Tab::Browser;
     run_cmd(&mut app, "rename x");
@@ -535,7 +559,7 @@ async fn rename_and_delete_only_work_in_the_playlists_tab() {
 
 #[tokio::test]
 async fn rename_reply_sorts_the_list_and_keeps_the_cursor_on_the_playlist() {
-    let (mut app, _plex) = new_app_with_plex().await;
+    let (mut app, _plex) = writable_app().await;
     app.tab = Tab::Playlists;
     app.playlists.list.items = vec![
         listed_playlist("a", "Alpha", 1),
@@ -551,7 +575,7 @@ async fn rename_reply_sorts_the_list_and_keeps_the_cursor_on_the_playlist() {
 
 #[tokio::test]
 async fn rename_that_hides_the_playlist_from_the_filter_keeps_a_selection() {
-    let (mut app, _plex) = new_app_with_plex().await;
+    let (mut app, _plex) = writable_app().await;
     app.tab = Tab::Playlists;
     app.playlists.list.items = vec![
         listed_playlist("a", "Road Mix", 1),
@@ -568,7 +592,7 @@ async fn rename_that_hides_the_playlist_from_the_filter_keeps_a_selection() {
 
 #[tokio::test]
 async fn delete_asks_first_and_deletes_after_y() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     on_playlist(&mut app, 2);
     run_cmd(&mut app, "delete");
     assert!(sent(&mut plex).is_empty(), "deleted without asking");
@@ -580,7 +604,7 @@ async fn delete_asks_first_and_deletes_after_y() {
 
 #[tokio::test]
 async fn delete_is_cancelled_by_another_key() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     on_playlist(&mut app, 2);
     run_cmd(&mut app, "delete");
     app.handle_msg(key('n'));
@@ -589,7 +613,7 @@ async fn delete_is_cancelled_by_another_key() {
 
 #[tokio::test]
 async fn delete_reply_drops_the_row_and_clears_the_open_tracks() {
-    let (mut app, _plex) = new_app_with_plex().await;
+    let (mut app, _plex) = writable_app().await;
     on_playlist(&mut app, 2);
     app.playlists.tracks_for = Some("p2".into());
     app.playlists.tracks.items = (0..3).map(track).collect();
@@ -604,7 +628,7 @@ async fn delete_reply_drops_the_row_and_clears_the_open_tracks() {
 
 #[tokio::test]
 async fn deleting_a_playlist_drops_its_undo() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 4);
     app.handle_msg(removed(&["i1"], None));
     app.handle_msg(deleted_reply("p1", "Road Trip", Change::Done));
@@ -615,7 +639,7 @@ async fn deleting_a_playlist_drops_its_undo() {
 
 #[tokio::test]
 async fn a_playlist_gone_from_the_server_reloads_the_list() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     on_playlist(&mut app, 1);
     app.handle_msg(renamed_reply("p1", "New", Change::Missing));
     assert!(app.status.contains("no longer on the server"), "{}", app.status);

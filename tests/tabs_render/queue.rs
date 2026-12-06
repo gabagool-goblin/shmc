@@ -1,3 +1,4 @@
+use super::playlist_edit::writable_app;
 use super::*;
 use crossterm::event::KeyEventKind;
 use shmc::ui::app::BrowserCol;
@@ -21,7 +22,6 @@ async fn clear_queue_stops_and_drops_the_cover() {
     assert_eq!(app.status, "queue cleared");
 }
 
-/// `D` and `:clear` ask first: only `y` (or a second `D`) clears; an empty queue asks nothing.
 #[tokio::test]
 async fn clearing_the_queue_asks_first() {
     let mut app = new_app().await;
@@ -52,7 +52,6 @@ async fn clearing_the_queue_asks_first() {
     assert_eq!(app.tab, Tab::Browser, "an empty queue asks nothing");
 }
 
-/// Key repeats of `D` must not answer the question the first press asked.
 #[tokio::test]
 async fn held_d_asks_but_does_not_clear() {
     let mut app = new_app().await;
@@ -71,7 +70,6 @@ async fn held_d_asks_but_does_not_clear() {
     assert!(app.queue.items.is_empty(), "a fresh press does");
 }
 
-/// Removing the playing track hands playback to the next (any, in random mode); the last stops.
 #[tokio::test]
 async fn removing_the_playing_track_hands_playback_on() {
     let mut app = new_app().await;
@@ -303,7 +301,6 @@ async fn i_in_the_queue_does_nothing() {
     assert_eq!(app.current, Some(1));
 }
 
-/// `>` while stopped resumes the highlighted row under a filter, not that raw index.
 #[tokio::test]
 async fn stopped_next_resumes_highlighted_row_under_filter() {
     let mut app = new_app().await;
@@ -321,7 +318,6 @@ async fn stopped_next_resumes_highlighted_row_under_filter() {
     assert_eq!(app.queue.items[12].rating_key, "t12");
 }
 
-/// Under a filter Enter must leave the highlight on the row it started.
 #[tokio::test]
 async fn play_queue_index_highlights_filtered_row() {
     let mut app = new_app().await;
@@ -401,7 +397,7 @@ async fn stop_cancels_a_replace_still_in_flight() {
 
 #[tokio::test]
 async fn save_sends_whole_queue_even_when_filtered() {
-    let (mut app, mut plex_rx) = new_app_with_plex().await;
+    let (mut app, mut plex_rx) = writable_app().await;
     let saves = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<PlexCmd>| {
         sent(rx)
             .into_iter()

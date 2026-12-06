@@ -1,11 +1,13 @@
-use super::playlist_edit::{edits, open_playlist, playlist_keys, removed, Plex};
+use super::playlist_edit::{edits, open_playlist, playlist_keys, removed, writable_app, Plex};
 use super::*;
 use shmc::plex::playlist_edit::{Change, EditReply, PlaylistEdit};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 async fn app_with_msgs() -> (TestApp, UnboundedReceiver<PlexCmd>, UnboundedReceiver<Msg>) {
-    new_app_with_msgs(ascii_ui(), &KeyTable::default()).await
+    let (mut app, plex, msgs) = new_app_with_msgs(ascii_ui(), &KeyTable::default()).await;
+    app.allow_writes = true;
+    (app, plex, msgs)
 }
 
 async fn when_due(msgs: &mut UnboundedReceiver<Msg>) -> Msg {
@@ -40,7 +42,7 @@ fn moved_reply(outcome: Change) -> Msg {
 
 #[tokio::test]
 async fn j_swaps_the_rows_and_the_cursor_follows_before_anything_is_sent() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 4);
     let rows = app.playlists.tracks.items.clone();
     app.playlists.preview_cache.insert("p1".into(), rows);
@@ -82,7 +84,7 @@ async fn k_to_the_top_moves_to_the_top() {
 
 #[tokio::test]
 async fn moving_another_track_sends_the_pending_move_at_once() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 5);
     keys(&mut app, "J");
     app.playlists.tracks.state.select(Some(3));
@@ -100,14 +102,14 @@ async fn refuses(app: &mut TestApp, plex: &mut Plex, status: &str) {
 
 #[tokio::test]
 async fn j_is_refused_on_a_smart_playlist() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, true, 3);
     refuses(&mut app, &mut plex, "smart playlist").await;
 }
 
 #[tokio::test]
 async fn j_is_refused_while_a_playlist_loads_into_the_queue() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     on_playlist(&mut app, 0);
     app.handle_msg(enter());
     let seq = resolve_seqs(&mut plex).pop().expect("a playlist request");
@@ -127,7 +129,7 @@ async fn j_is_refused_while_a_playlist_loads_into_the_queue() {
 
 #[tokio::test]
 async fn j_is_refused_while_the_track_list_is_filtered() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 3);
     app.playlists.tracks.filter.text = "Starfall".into();
     app.playlists.tracks.filter.apply(3, |_| true);
@@ -136,7 +138,7 @@ async fn j_is_refused_while_the_track_list_is_filtered() {
 
 #[tokio::test]
 async fn j_is_refused_in_visual_mode() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 3);
     keys(&mut app, "v");
     refuses(&mut app, &mut plex, "leave visual mode").await;
@@ -180,7 +182,7 @@ async fn a_move_made_during_a_save_is_sent_when_the_save_ends() {
 
 #[tokio::test]
 async fn d_right_after_a_move_is_sent_once_the_move_is_saved() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 4);
     keys(&mut app, "J");
     keys(&mut app, "d");
@@ -193,7 +195,7 @@ async fn d_right_after_a_move_is_sent_once_the_move_is_saved() {
 
 #[tokio::test]
 async fn a_reload_read_before_the_move_was_saved_is_read_again() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 3);
     let old = app.playlists.tracks.items.clone();
     keys(&mut app, "J");
@@ -211,7 +213,7 @@ async fn a_reload_read_before_the_move_was_saved_is_read_again() {
 
 #[tokio::test]
 async fn a_move_drops_the_undo_of_a_removal() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 4);
     app.handle_msg(removed(&["i1"], None));
     keys(&mut app, "J");
@@ -224,7 +226,7 @@ async fn a_move_drops_the_undo_of_a_removal() {
 
 #[tokio::test]
 async fn a_failed_move_shows_an_error_and_reloads_the_playlist() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 4);
     keys(&mut app, "J");
     keys(&mut app, "J");
@@ -253,7 +255,7 @@ async fn quitting_sends_a_pending_move_and_returns() {
 
 #[tokio::test]
 async fn quitting_during_a_save_sends_the_move_once_the_save_ends() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 4);
     app.queue.items = (0..2).map(track).collect();
     run_cmd(&mut app, "save Later");
@@ -271,7 +273,7 @@ async fn quitting_during_a_save_sends_the_move_once_the_save_ends() {
 
 #[tokio::test]
 async fn j_at_the_last_row_of_a_capped_preview_moves_nothing() {
-    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 3);
     app.playlists.tracks_total = Some(40);
     app.playlists.tracks.state.select(Some(2));
