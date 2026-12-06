@@ -107,6 +107,13 @@ impl App {
         self.highlighted_track().map(|(key, _, _)| vec![key]).unwrap_or_default()
     }
 
+    pub(super) fn playlists_read_only(&mut self) -> bool {
+        if !self.allow_writes {
+            self.transient("playlists are read-only: turn on plex.allow_writes".into());
+        }
+        !self.allow_writes
+    }
+
     pub(super) fn edit_running(&self) -> bool {
         self.playlist_edit.busy || self.saving
     }
@@ -165,6 +172,9 @@ impl App {
     }
 
     pub(super) fn add_command(&mut self, name: &str) {
+        if self.playlists_read_only() {
+            return;
+        }
         let keys = self.tracks_to_add();
         if keys.is_empty() {
             self.transient_err("no track to add".into());
@@ -249,6 +259,9 @@ impl App {
     }
 
     pub(super) fn save_queue_as_playlist(&mut self, name: &str) {
+        if self.playlists_read_only() {
+            return;
+        }
         if self.queue.items.is_empty() {
             self.transient_err("the queue is empty".into());
             return;

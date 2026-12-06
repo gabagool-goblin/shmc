@@ -62,7 +62,7 @@ These are the defaults shown by `shmc config --list`. Only include settings you 
 server = "http://192.168.1.100:32400"
 token = "your-plex-token"
 music_section = ""            # Library ID; empty uses the first music library
-allow_writes = false          # Let shmc change the server: ratings and radio
+allow_writes = false          # Let shmc change the server: ratings, radio and playlists
 report_playback = false       # Send plays to Plex: play counts, last played
 
 [mpv]
@@ -132,7 +132,7 @@ Invalid or out-of-range values are reported by `shmc config --check` and replace
 
 With `report_playback = true`, shmc reports what it plays to Plex, so play counts, last played and smart playlists include it. A track counts once it has played for 30 seconds, or 90% of a shorter track.
 
-With `allow_writes = true`, shmc can rate tracks and start radio, which creates play queues on the server. `:save` and playlist edits work either way.
+With `allow_writes = true`, shmc can rate tracks, save and edit playlists, and start radio, which creates play queues on the server.
 
 ### mpv
 

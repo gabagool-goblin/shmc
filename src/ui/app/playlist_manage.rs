@@ -26,6 +26,9 @@ impl App {
     }
 
     pub(super) fn rename_command(&mut self, name: &str) {
+        if self.playlists_read_only() {
+            return;
+        }
         let Some(target) = self.playlist_target("rename") else { return };
         let wanted = name.to_lowercase();
         let taken = self
@@ -48,6 +51,9 @@ impl App {
     }
 
     pub(super) fn delete_command(&mut self) {
+        if self.playlists_read_only() {
+            return;
+        }
         let Some(target) = self.playlist_target("delete") else { return };
         let size = match target.count {
             Some(n) => format!(" ({n} track{})", plural(n as usize)),

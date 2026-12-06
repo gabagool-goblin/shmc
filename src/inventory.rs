@@ -1,7 +1,6 @@
 //! Every setting, described once. `every_setting_is_described` fails when a
 //! `Config` field is added or renamed without an entry here.
 
-/// How a setting is edited.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
     Text,
@@ -16,7 +15,6 @@ pub enum Kind {
         max: Option<f64>,
     },
     Bool,
-    /// One of a fixed set of values.
     Enum {
         options: &'static [&'static str],
     },
@@ -38,7 +36,6 @@ pub enum Kind {
 pub struct Setting {
     /// Dotted key: `ui.art_pct`.
     pub key: &'static str,
-    /// Friendly name: "Art pane width".
     pub label: &'static str,
     /// One line: what it changes.
     pub help: &'static str,
@@ -51,7 +48,6 @@ pub struct Setting {
 /// A setting that only matters while another one holds a value.
 #[derive(Debug, Clone, Copy)]
 pub struct Applies {
-    /// The setting it depends on.
     pub key: &'static str,
     pub when: When,
     /// Shown in the details pane while the rule does not hold.
@@ -126,7 +122,7 @@ pub const ALL: &[Setting] = &[
     Setting {
         key: "plex.allow_writes",
         label: "Allow changes",
-        help: "Let shmc change things on the server: ratings and radio.",
+        help: "Let shmc change things on the server: ratings, radio and playlists.",
         kind: Kind::Bool,
         group: "Plex",
         applies: None,
@@ -935,7 +931,6 @@ mod tests {
 
     #[test]
     fn enum_options_match_what_code_accepts() {
-        // An option the reading code accepts must be offered here.
         assert_eq!(options("ui.icons"), Some(&["nerd", "ascii"][..]), "ui.icons");
         assert_eq!(
             options("ui.volume_display"),
