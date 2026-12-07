@@ -24,48 +24,69 @@ pub fn watch(
     every: Duration,
     mut changed: impl FnMut(anyhow::Result<Config>) -> bool + Send + 'static,
 ) {
-    let mut read = stamp(&path);
-    let mut seen = read.clone();
+    let mut watcher = Watcher::new(path);
     std::thread::spawn(move || loop {
         std::thread::sleep(every);
-        let Some(now) = stamp(&path) else { continue };
-        if seen.as_ref() != Some(&now) {
-            seen = Some(now);
-            continue;
-        }
-        if read == seen {
-            continue;
-        }
-        read = seen.clone();
-        if !changed(Config::read(&path)) {
-            break;
+        if let Some(read) = watcher.poll() {
+            if !changed(read) {
+                break;
+            }
         }
     });
+}
+
+struct Watcher {
+    path: PathBuf,
+    read: Option<Stamp>,
+    seen: Option<Stamp>,
+}
+
+impl Watcher {
+    fn new(path: PathBuf) -> Self {
+        let read = stamp(&path);
+        Self { path, seen: read.clone(), read }
+    }
+
+    /// The file, once a change has looked the same on two polls in a row.
+    fn poll(&mut self) -> Option<anyhow::Result<Config>> {
+        let now = stamp(&self.path)?;
+        if self.seen.as_ref() != Some(&now) {
+            self.seen = Some(now);
+            return None;
+        }
+        if self.read == self.seen {
+            return None;
+        }
+        self.read = self.seen.clone();
+        Some(Config::read(&self.path))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc::channel;
+
+    fn scrolloff(w: &mut Watcher) -> Option<Result<usize, String>> {
+        w.poll().map(|r| r.map(|c| c.ui.scrolloff).map_err(|e| e.to_string()))
+    }
 
     #[test]
     fn a_saved_file_is_read_once_and_an_untouched_one_never() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[ui]\nscrolloff = 3\n").unwrap();
-        let (tx, rx) = channel();
-        watch(path.clone(), Duration::from_millis(20), move |read| {
-            tx.send(read.map(|c| c.ui.scrolloff).map_err(|e| e.to_string())).is_ok()
-        });
-        let quiet = Duration::from_millis(200);
-        assert!(rx.recv_timeout(quiet).is_err(), "untouched");
+        let mut w = Watcher::new(path.clone());
+        assert_eq!(scrolloff(&mut w), None, "untouched");
+        assert_eq!(scrolloff(&mut w), None, "untouched");
 
         crate::cache::write_private_atomic(&path, b"[ui]\nscrolloff = 9\n").unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(9));
-        assert!(rx.recv_timeout(quiet).is_err(), "read once");
+        assert_eq!(scrolloff(&mut w), None, "not held for a poll yet");
+        assert_eq!(scrolloff(&mut w), Some(Ok(9)));
+        assert_eq!(scrolloff(&mut w), None, "read once");
 
         std::fs::write(&path, "[ui]\nscrolloff = \"many\"\n").unwrap();
-        let err = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err();
+        scrolloff(&mut w);
+        let err = scrolloff(&mut w).unwrap().unwrap_err();
         assert!(err.contains("line 2"), "{err}");
     }
 
@@ -74,13 +95,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[ui]\nscrolloff = 3\n").unwrap();
-        let (tx, rx) = channel();
-        let every = Duration::from_millis(200);
-        watch(path.clone(), every, move |read| tx.send(read.map(|c| c.ui.scrolloff).ok()).is_ok());
-        std::thread::sleep(every / 2);
+        let mut w = Watcher::new(path.clone());
         std::fs::write(&path, "[ui]\n").unwrap();
-        std::thread::sleep(every);
+        assert_eq!(scrolloff(&mut w), None);
         std::fs::write(&path, "[ui]\nscrolloff = 9\n").unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(9));
+        assert_eq!(scrolloff(&mut w), None);
+        assert_eq!(scrolloff(&mut w), Some(Ok(9)));
     }
 }
