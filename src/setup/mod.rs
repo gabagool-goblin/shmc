@@ -10,6 +10,7 @@ use crate::plex::PlexClient;
 
 mod keys;
 mod prompt;
+mod questions;
 
 pub(crate) use keys::{backup_config, get_by_key, set_by_key};
 use prompt::{confirm, prompt, prompt_secret};
@@ -43,22 +44,42 @@ pub async fn interactive(path: &PathBuf, existing: Option<Config>) -> Result<Con
             _ => println!("  1 or 2"),
         }
     };
-    let (server, token) =
-        if signing_in { sign_in(path).await? } else { typed(existing.as_ref()).await? };
+    let (server, token, answered) = if signing_in {
+        let (server, token) = sign_in(path).await?;
+        (server, token, true)
+    } else {
+        typed(existing.as_ref()).await?
+    };
 
-    // Baseline = what the file held, so only `plex.server` and `plex.token` are written.
+    // Against what the file held, so only the answers that changed are written.
     let baseline = existing.clone().unwrap_or_default();
     let mut cfg = existing.unwrap_or_default();
+    if answered {
+        match questions::music_libraries(&server, &token).await {
+            Some(libraries) if libraries.is_empty() => {
+                println!("  ! this server has no music library");
+            }
+            Some(libraries) => questions::ask_library(
+                &mut cfg,
+                &libraries,
+                &mut io::stdin().lock(),
+                &mut io::stdout(),
+            )?,
+            None => println!("  ! could not list the music libraries; choose one in 'shmc config'"),
+        }
+    }
+    questions::ask_opt_ins(&mut cfg, &mut io::stdin().lock(), &mut io::stdout())?;
     cfg.plex.server = server;
     cfg.plex.token = token;
     cfg.save_changes(path, &baseline)?;
     println!();
     println!("saved {}", path.display());
+    println!("Run 'shmc config' for themes, icons, leveling and the rest.");
 
     Config::load(path)
 }
 
-async fn typed(existing: Option<&Config>) -> Result<(String, String)> {
+async fn typed(existing: Option<&Config>) -> Result<(String, String, bool)> {
     let d_server = existing.map(|c| c.plex.server.as_str()).filter(|s| !s.is_empty());
     let d_token = existing.map(|c| c.plex.token.as_str()).filter(|s| !s.is_empty());
     println!();
@@ -76,10 +97,11 @@ async fn typed(existing: Option<&Config>) -> Result<(String, String)> {
     print!("checking {server} ... ");
     io::stdout().flush().ok();
     let client = PlexClient::new(&server, &token);
-    match client.identity().await {
+    let answered = match client.identity().await {
         Ok((machine, version)) => {
             println!("ok");
             println!("  Plex Media Server {version} ({})", crate::doctor::short_id(&machine));
+            true
         }
         Err(e) => {
             println!("failed");
@@ -87,9 +109,10 @@ async fn typed(existing: Option<&Config>) -> Result<(String, String)> {
             if !confirm("Save this config anyway?", false)? {
                 bail!("setup cancelled; nothing was written");
             }
+            false
         }
-    }
-    Ok((server, token))
+    };
+    Ok((server, token, answered))
 }
 
 fn client_id_beside(path: &Path) -> Result<String> {
