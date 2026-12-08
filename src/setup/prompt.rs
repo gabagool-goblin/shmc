@@ -1,17 +1,26 @@
 //! Line prompts for setup.
 
 use anyhow::{bail, Context, Result};
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 
 pub(super) fn prompt(label: &str, default: Option<&str>) -> Result<String> {
+    ask(&mut io::stdin().lock(), &mut io::stdout(), label, default)
+}
+
+pub(super) fn ask(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    label: &str,
+    default: Option<&str>,
+) -> Result<String> {
     loop {
         match default {
-            Some(d) => print!("{label} [{d}]: "),
-            None => print!("{label}: "),
+            Some(d) => write!(out, "{label} [{d}]: ")?,
+            None => write!(out, "{label}: ")?,
         }
-        io::stdout().flush().ok();
+        out.flush().ok();
         let mut line = String::new();
-        if io::stdin().read_line(&mut line)? == 0 {
+        if input.read_line(&mut line)? == 0 {
             bail!("cancelled (no input)");
         }
         let value = line.trim();
@@ -20,11 +29,11 @@ pub(super) fn prompt(label: &str, default: Option<&str>) -> Result<String> {
         if !value.is_empty() {
             return Ok(value);
         }
-        println!("  a value is required");
+        writeln!(out, "  a value is required")?;
     }
 }
 
-/// Read with echo off. Empty input takes `default`.
+/// Read with echo off.
 pub(super) fn prompt_secret(label: &str, default: Option<&str>) -> Result<String> {
     use crossterm::event::{self, Event, KeyCode, KeyModifiers};
     use crossterm::terminal;
@@ -67,12 +76,21 @@ pub(super) fn prompt_secret(label: &str, default: Option<&str>) -> Result<String
 }
 
 pub(super) fn confirm(label: &str, default_yes: bool) -> Result<bool> {
+    ask_yes_no(&mut io::stdin().lock(), &mut io::stdout(), label, default_yes)
+}
+
+pub(super) fn ask_yes_no(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    label: &str,
+    default_yes: bool,
+) -> Result<bool> {
     let hint = if default_yes { "[Y/n]" } else { "[y/N]" };
     loop {
-        print!("{label} {hint} ");
-        io::stdout().flush().ok();
+        write!(out, "{label} {hint} ")?;
+        out.flush().ok();
         let mut line = String::new();
-        if io::stdin().read_line(&mut line)? == 0 {
+        if input.read_line(&mut line)? == 0 {
             return Ok(default_yes);
         }
         match line.trim().to_ascii_lowercase().as_str() {
