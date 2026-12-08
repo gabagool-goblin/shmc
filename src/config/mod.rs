@@ -38,9 +38,9 @@ pub struct PlexConfig {
     pub server: String,
     /// X-Plex-Token with access to the server
     pub token: String,
-    /// Which Plex music library section to use. Empty = auto (first artist section)
+    /// Empty uses the first music library.
     pub music_section: String,
-    /// Let shmc change things on the server: ratings with `r` and radio with `s`.
+    /// Ratings, radio and playlist changes.
     pub allow_writes: bool,
     /// Send plays to Plex for play counts, last played and Now Playing.
     pub report_playback: bool,
@@ -106,6 +106,7 @@ pub struct UiConfig {
     /// Keep the Queue pinned to the playing row as playback moves.
     pub auto_follow: bool,
     pub restore_queue: bool,
+    pub check_for_updates: bool,
     /// "nerd" or "ascii"; ASCII when the locale is not UTF-8.
     pub icons: String,
     /// "meter" or "percent".
@@ -341,6 +342,7 @@ impl Default for UiConfig {
             center_cursor: true,
             auto_follow: true,
             restore_queue: true,
+            check_for_updates: false,
             icons: "nerd".into(),
             volume_display: "both".into(),
             rating_style: "five".into(),
@@ -372,7 +374,6 @@ impl Default for UiConfig {
 #[serde(default)]
 pub struct MpvConfig {
     pub path: String,
-    /// Extra args appended to mpv's base argument list
     pub extra_args: Vec<String>,
     /// Startup volume (0-100)
     pub volume: f64,

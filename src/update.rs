@@ -18,6 +18,7 @@ const TARGETS: &[&str] =
 const MAX_API_BYTES: u64 = 1024 * 1024;
 const MAX_SUMS_BYTES: u64 = 64 * 1024;
 const MAX_TARBALL_BYTES: u64 = 64 * 1024 * 1024;
+const LAUNCH_WAIT: Duration = Duration::from_secs(10);
 
 fn release_target() -> Option<&'static str> {
     option_env!("SHMC_RELEASE_TARGET").filter(|t| TARGETS.contains(t))
@@ -37,28 +38,19 @@ pub fn run(check_only: bool) -> Result<()> {
         .build()
         .context("tokio runtime")?;
     rt.block_on(async {
-        let client = reqwest::Client::builder()
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(30))
-            .user_agent(format!("shmc/{current}"))
-            .build()
-            .context("building the HTTP client")?;
+        let client = client(current)?;
         let tag = latest_tag(&client).await?;
         if !is_newer(&tag, current) {
             println!("shmc {current} is the latest release");
             return Ok(());
         }
-        let Some(target) = target else {
+        let Some(target) = target.filter(|_| !check_only) else {
             println!(
-                "shmc {tag} is available (this is {current}); update it the way it was installed"
+                "shmc {tag} is available (this is {current}); {}",
+                how_to_update(target.is_some())
             );
             return Ok(());
         };
-        if check_only {
-            println!("shmc {tag} is available (this is {current}); run 'shmc update'");
-            return Ok(());
-        }
 
         let exe = std::env::current_exe().context("finding the running binary")?;
         let name = format!("shmc-{target}.tar.gz");
@@ -75,6 +67,47 @@ pub fn run(check_only: bool) -> Result<()> {
         println!("note: a running player keeps the old version until it restarts");
         Ok(())
     })
+}
+
+/// The player's message at launch; `None` when offline, slow or up to date.
+pub async fn launch_notice() -> Option<String> {
+    let current = env!("CARGO_PKG_VERSION");
+    let check = async { latest_tag(&client(current)?).await };
+    match tokio::time::timeout(LAUNCH_WAIT, check).await {
+        Ok(Ok(tag)) => notice(&tag, current, release_target().is_some()),
+        Ok(Err(e)) => {
+            tracing::info!("update check failed: {e:#}");
+            None
+        }
+        Err(_) => {
+            tracing::info!("update check timed out");
+            None
+        }
+    }
+}
+
+fn notice(tag: &str, current: &str, stamped: bool) -> Option<String> {
+    let how = if stamped { "; run 'shmc update'" } else { "" };
+    is_newer(tag, current).then(|| format!("shmc {tag} is available{how}"))
+}
+
+/// Only a release build can replace itself.
+fn how_to_update(stamped: bool) -> &'static str {
+    if stamped {
+        "run 'shmc update'"
+    } else {
+        "update it the way it was installed"
+    }
+}
+
+fn client(current: &str) -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+        .user_agent(format!("shmc/{current}"))
+        .build()
+        .context("building the HTTP client")
 }
 
 async fn latest_tag(client: &reqwest::Client) -> Result<String> {
@@ -327,6 +360,14 @@ mod tests {
         assert!(is_newer("0.10.0", "0.9.9"));
         assert!(!is_newer("0.9.9", "0.9.9"));
         assert!(!is_newer("0.3.1", "0.10.0"));
+    }
+
+    #[test]
+    fn the_launch_notice_suggests_shmc_update_only_on_a_release_build() {
+        assert!(notice("0.5.0", "0.4.0", true).unwrap().contains("'shmc update'"));
+        assert!(!notice("0.5.0", "0.4.0", false).unwrap().contains("'shmc update'"));
+        assert_eq!(notice("0.4.0", "0.4.0", true), None);
+        assert_eq!(notice("0.3.9", "0.4.0", true), None);
     }
 
     #[test]

@@ -215,6 +215,7 @@ impl App {
             }
             Msg::ArtDue => {}
             Msg::ConnectionChecked { epoch, ok } => self.connection_checked(epoch, ok),
+            Msg::UpdateAvailable(msg) => self.update_available(msg),
             Msg::ArtFailed { thumb_path } => {
                 if self.art.requested.as_deref() == Some(thumb_path.as_str()) {
                     self.art.requested = None;
@@ -253,12 +254,7 @@ impl App {
                 self.cava_note = hint.clone();
                 self.transient_err(hint);
             }
-            Msg::ClearStatus(epoch) => {
-                if epoch == self.status_epoch {
-                    self.status.clear();
-                    self.status_error = false;
-                }
-            }
+            Msg::ClearStatus(epoch) => self.clear_status(epoch),
             Msg::SleepTimer { epoch } => {
                 if epoch == self.sleep_epoch && self.sleep_until.is_some() {
                     self.sleep_until = None;
