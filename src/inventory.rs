@@ -495,6 +495,14 @@ pub const ALL: &[Setting] = &[
         applies: None,
     },
     Setting {
+        key: "ui.check_for_updates",
+        label: "Check for updates",
+        help: "Ask GitHub for the latest release at each start and say when a newer one is out.",
+        kind: Kind::Bool,
+        group: "Interface",
+        applies: None,
+    },
+    Setting {
         key: "ui.icons",
         label: "Icons",
         help: "nerd (needs a Nerd Font) or ascii.",
@@ -822,7 +830,7 @@ pub const ALL: &[Setting] = &[
 ];
 
 /// Read once at startup: a running player names these when a save changes them.
-pub const NEXT_START: [&str; 11] = [
+pub const NEXT_START: [&str; 12] = [
     "plex.server",
     "plex.token",
     "plex.music_section",
@@ -834,6 +842,7 @@ pub const NEXT_START: [&str; 11] = [
     "album_art.max_size_px",
     "album_art.cache_mb",
     "cava.enabled",
+    "ui.check_for_updates",
 ];
 
 impl Setting {

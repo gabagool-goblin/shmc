@@ -43,6 +43,7 @@ mod search_back;
 mod shuffle;
 mod similar;
 pub mod ui_settings;
+mod update_notice;
 
 pub use adventure::{Adventure, AdventureOutcome, Stop};
 pub use discover::{
@@ -277,6 +278,8 @@ pub enum Msg {
     CavaDead(String),
     /// The epoch tells a stale timer from the current one.
     ClearStatus(u64),
+    /// The message about a newer release.
+    UpdateAvailable(String),
     SleepTimer {
         epoch: u64,
     },
@@ -577,6 +580,7 @@ pub struct App {
     pub status: String,
     pub status_error: bool,
     status_epoch: u64,
+    update_notice: Option<update_notice::UpdateNotice>,
     pending_goto: Option<PendingGoto>,
     pending_g: bool,
 
@@ -681,6 +685,7 @@ impl App {
             status: String::new(),
             status_error: false,
             status_epoch: 0,
+            update_notice: None,
             pending_goto: None,
             pending_g: false,
             msg_tx,
@@ -732,9 +737,20 @@ impl App {
         if self.status.is_empty() {
             return;
         }
+        let ended = self.status_epoch;
         self.status.clear();
         self.status_error = false;
         self.status_epoch += 1;
+        self.status_line_free(ended);
+    }
+
+    fn clear_status(&mut self, epoch: u64) {
+        if epoch != self.status_epoch {
+            return;
+        }
+        self.status.clear();
+        self.status_error = false;
+        self.status_line_free(epoch);
     }
 
     fn set_volume(&mut self, v: f64) {

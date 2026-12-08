@@ -12,12 +12,13 @@ use crate::plex::PlexClient;
 
 const LIBRARY_WAIT: Duration = Duration::from_secs(5);
 
-const OPT_INS: [(&str, &str); 2] = [
+const OPT_INS: [(&str, &str); 3] = [
     ("plex.report_playback", "Send plays to Plex (play counts, last played)?"),
     (
         "plex.allow_writes",
         "Let shmc write to your server: ratings, radio, and creating and editing playlists?",
     ),
+    ("ui.check_for_updates", "Check for updates automatically at start?"),
 ];
 
 /// The error is dropped: its URL holds the token.
@@ -92,9 +93,10 @@ mod tests {
     #[test]
     fn yes_turns_an_opt_in_on_and_enter_leaves_it_off() {
         let mut cfg = Config::default();
-        answer_opt_ins(&mut cfg, "y\n\n");
+        answer_opt_ins(&mut cfg, "y\n\ny\n");
         assert!(cfg.plex.report_playback);
         assert!(!cfg.plex.allow_writes);
+        assert!(cfg.ui.check_for_updates);
     }
 
     #[test]

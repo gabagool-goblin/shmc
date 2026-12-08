@@ -529,6 +529,15 @@ async fn start(cfg: config::Config, client_id: Option<String>) -> Result<Started
     );
     let _ = plex_tx.send(ui::app::PlexCmd::LoadArtists);
 
+    if cfg.ui.check_for_updates {
+        let tx = msg_tx.clone();
+        tokio::spawn(async move {
+            if let Some(msg) = shmc::update::launch_notice().await {
+                let _ = tx.send(Msg::UpdateAvailable(msg));
+            }
+        });
+    }
+
     let cava = if cfg.cava.enabled && cfg.ui.visualizer_pct > 0 {
         let (control, mut events) = playback::cava::controller(cfg.cava.clone());
         // Frames wait for playback; keep the pane from reading "off".
