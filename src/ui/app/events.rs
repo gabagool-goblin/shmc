@@ -44,6 +44,7 @@ impl App {
                 }
             }
             Msg::ArtistsLoaded(artists) => self.artists_loaded(artists),
+            Msg::ReleaseTypesLoaded(map) => self.release_types_loaded(map),
             Msg::AlbumsLoaded { artist_key, albums } => self.albums_loaded(artist_key, albums),
             Msg::TracksLoaded { album_key, tracks } => self.tracks_loaded(album_key, tracks),
             Msg::SearchResults { query, hits } => {
@@ -205,7 +206,7 @@ impl App {
                     self.art.thumb = Some(thumb_path);
                     self.art.requested = None;
                     self.art.img = Some(img);
-                    self.art.protocol = None; // force re-encode for current size
+                    self.art.protocol = None;
                     self.art.shown_rect = None;
                     self.art.prepared_rect = None;
                     self.art.hold_until = None;

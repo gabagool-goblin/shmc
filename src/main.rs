@@ -528,6 +528,9 @@ async fn start(cfg: config::Config, client_id: Option<String>) -> Result<Started
         client_id,
     );
     let _ = plex_tx.send(ui::app::PlexCmd::LoadArtists);
+    if cfg.ui.release_types {
+        let _ = plex_tx.send(ui::app::PlexCmd::LoadReleaseTypes);
+    }
 
     if cfg.ui.check_for_updates {
         let tx = msg_tx.clone();

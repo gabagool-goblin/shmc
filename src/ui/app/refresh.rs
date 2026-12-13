@@ -13,6 +13,9 @@ impl App {
             Tab::Discover => self.refresh_discover(),
             Tab::Browser => {
                 let _ = self.plex.tx.send(PlexCmd::LoadArtists);
+                if self.ui.release_types {
+                    let _ = self.plex.tx.send(PlexCmd::LoadReleaseTypes);
+                }
                 if let Some(key) = self.browser.albums_for.clone() {
                     let _ = self.plex.tx.send(PlexCmd::LoadAlbums(key));
                 }
@@ -80,7 +83,7 @@ impl App {
         }
         let kept = self.browser.albums.keep(|a| &a.rating_key);
         self.browser.albums.items = albums;
-        super::sort_albums(&mut self.browser.albums.items, &self.ui.album_sort);
+        self.sort_browser_albums();
         self.refilter(ListRef::BAlbums);
         self.browser.albums.settle(kept, |a| &a.rating_key);
         let open = self.browser.tracks_for.as_deref();

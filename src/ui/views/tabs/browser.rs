@@ -1,4 +1,4 @@
-use crate::ui::app::{App, BrowserCol};
+use crate::ui::app::{AlbumRow, App, BrowserCol};
 use crate::ui::scroll::ScrollId;
 use crate::ui::scrollbar::render_scrollbar;
 use crate::ui::theme;
@@ -63,10 +63,18 @@ pub(in crate::ui::views) fn draw_browser_tab(f: &mut Frame, app: &mut App, area:
     {
         let pane = albums_pane;
         let raw = app.browser.albums.items.len();
-        let total = app.browser.albums.filter.len(raw);
+        let rows = app.browser_album_rows();
+        let total = rows.len();
         let (content, bar) = begin_list(f, pane, total, &app.browser.albums.filter, raw);
-        let cursor = app.browser.albums.state.selected();
-        let (offset, visible) = window(app, ScrollId::BrowserAlbums, cursor, total, content);
+        let selected = app.browser.albums.state.selected();
+        let cursor = selected.and_then(|c| rows.iter().position(|r| *r == AlbumRow::Album(c)));
+        let (mut offset, visible) = window(app, ScrollId::BrowserAlbums, cursor, total, content);
+        if let Some(c) = cursor.filter(|c| *c == offset && offset > 0) {
+            if let AlbumRow::Heading(_) = rows[c - 1] {
+                offset = c - 1;
+                app.scroll.set_offset(ScrollId::BrowserAlbums, offset);
+            }
+        }
         // unknown means no artist suffix
         let browsed = app.browser.albums_for.as_deref().and_then(|key| {
             app.browser.artists.items.iter().find(|a| a.rating_key == key).map(|a| clean(&a.title))
@@ -75,7 +83,19 @@ pub(in crate::ui::views) fn draw_browser_tab(f: &mut Frame, app: &mut App, area:
             no_matches(f, content);
         } else {
             let text = app.browser.albums.filter.text.as_str();
-            let items = build_range(offset, visible, total, |fi, items: &mut Vec<ListItem>| {
+            let items = build_range(offset, visible, total, |ri, items: &mut Vec<ListItem>| {
+                let fi = match rows[ri] {
+                    AlbumRow::Heading(text) => {
+                        let text = theme::ellipsize(text, content.width);
+                        items.push(ListItem::new(Line::from(Span::styled(text, theme::dim()))));
+                        return;
+                    }
+                    AlbumRow::Blank => {
+                        items.push(ListItem::new(Line::default()));
+                        return;
+                    }
+                    AlbumRow::Album(fi) => fi,
+                };
                 let real = app.browser.albums.filter.real(fi, raw);
                 let a = &app.browser.albums.items[real];
                 let artist = clean(&a.artist);

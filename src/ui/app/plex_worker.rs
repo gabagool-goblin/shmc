@@ -2,6 +2,7 @@ use super::adventure::{self, Stop};
 use super::discover::{self, DiscoverCmd};
 use super::playlist_edit::AddKind;
 use super::radio::{self, RadioEnv, RadioSeed};
+use super::release_types;
 use super::similar::{SimilarKind, SimilarOutcome};
 use crate::plex::playlist_edit::PlaylistEdit;
 use crate::plex::sonic::Features;
@@ -16,6 +17,7 @@ use tokio::sync::mpsc::UnboundedSender;
 #[derive(Debug)]
 pub enum PlexCmd {
     LoadArtists,
+    LoadReleaseTypes,
     LoadAlbums(String),
     LoadTracks(String),
     Search(String),
@@ -160,6 +162,9 @@ pub fn spawn_plex_worker(
                             let _ = tx.send(Msg::Error(format!("loading artists: {e:#}")));
                         }
                     },
+                    PlexCmd::LoadReleaseTypes => {
+                        release_types::load_release_types(&client, &section, &tx).await;
+                    }
                     PlexCmd::LoadAlbums(key) => match client.albums(&section, &key).await {
                         Ok(albums) => {
                             let _ = tx.send(Msg::AlbumsLoaded { artist_key: key, albums });

@@ -1,7 +1,7 @@
 //! A saved config applied to the running player.
 
 use super::ui_settings::{player_ui, UiSettings};
-use super::{App, Msg};
+use super::{App, Msg, PlexCmd};
 use crate::config::Config;
 use crate::ui::keymap::Keymap;
 use std::path::PathBuf;
@@ -78,9 +78,16 @@ impl App {
         problems.extend(key_problems.into_iter().map(|p| format!("{p}; using the default keys")));
 
         let auto_follow = self.ui.auto_follow;
+        let grouped = self.ui.release_types;
         self.ui = UiSettings::new(&player_ui(&cfg));
         if self.ui.auto_follow != auto_follow {
             self.queue_follow = self.ui.auto_follow;
+        }
+        if self.ui.release_types != grouped {
+            if self.ui.release_types && self.browser.release_types.is_none() {
+                let _ = self.plex.tx.send(PlexCmd::LoadReleaseTypes);
+            }
+            self.regroup_browser_albums();
         }
         if art(self) != art_before {
             self.art.shown_rect = None;

@@ -30,6 +30,7 @@ pub struct UiSettings {
     /// % of the queue column, min 8 rows; 0 hides.
     pub visualizer_pct: u16,
     pub album_sort: String,
+    pub release_types: bool,
     /// 0 = `<` always goes back.
     pub prev_restart_secs: u64,
     pub visualizer_mode: String,
@@ -69,6 +70,7 @@ impl UiSettings {
             art_pad_px: ui.art_pad_px,
             visualizer_pct: ui.visualizer_pct,
             album_sort: ui.album_sort.clone(),
+            release_types: ui.release_types,
             prev_restart_secs: ui.prev_restart_secs,
             visualizer_mode: ui.visualizer_mode.clone(),
             visualizer_bars: ui.visualizer_bars,

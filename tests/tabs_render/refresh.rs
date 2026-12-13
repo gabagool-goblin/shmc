@@ -61,6 +61,7 @@ async fn refresh_in_browser_reloads_every_open_list_and_keeps_the_cursors() {
     assert!(
         matches!(&cmds[..], [
         PlexCmd::LoadArtists,
+        PlexCmd::LoadReleaseTypes,
         PlexCmd::LoadAlbums(a),
         PlexCmd::LoadTracks(t),
     ] if a == "a1" && t == "b1"),

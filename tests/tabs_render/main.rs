@@ -35,6 +35,7 @@ mod queue_scroll;
 mod radio;
 mod rating;
 mod refresh;
+mod release_types;
 mod reload;
 mod report;
 mod restore;
@@ -316,7 +317,6 @@ fn end_file_eof() -> Msg {
     Msg::Mpv(MpvEvent::EndFile { reason: "eof".into() })
 }
 
-/// Applies `needle` as the queue filter, matching on the title.
 fn filter_queue(app: &mut App, needle: &str) {
     let titles: Vec<String> = app.queue.items.iter().map(|t| t.title.clone()).collect();
     app.queue.filter.text = needle.into();
@@ -387,7 +387,6 @@ fn row_text(g: &[Vec<String>], y: u16) -> String {
     g[y as usize].concat()
 }
 
-/// Foreground colour of the first cell of `needle`.
 fn fg_at(terminal: &Terminal<TestBackend>, needle: &str) -> Option<Color> {
     let (x, y) = locate(terminal, needle)?;
     terminal.backend().buffer().cell((x, y))?.style().fg
