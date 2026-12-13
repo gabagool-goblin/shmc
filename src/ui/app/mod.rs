@@ -1,6 +1,6 @@
 use crate::config::{KeyTable, UiConfig};
 use crate::playback::{MediaKey, MpvCmd, MpvEvent, MpvHandle};
-use crate::plex::{Album, Artist, AudioInfo, SearchHit, Track};
+use crate::plex::{Album, Artist, AudioInfo, ReleaseType, SearchHit, Track};
 use crate::ui::keymap::Keymap;
 use crate::ui::playlist_load::PlaylistLoad;
 use crate::ui::queue_seq::{QueueOutcome, QueueSeq};
@@ -35,6 +35,7 @@ mod queue;
 mod radio;
 mod rating;
 mod refresh;
+mod release_types;
 pub mod reload;
 mod report;
 mod resume;
@@ -56,6 +57,7 @@ pub use playlist_edit::{AddKind, PickerRow, PickerView};
 pub use plex_worker::{spawn_plex_worker, PlexCmd, PlexHandle};
 use queue::PosGuard;
 pub use radio::{ActiveRadio, RadioEnv, RadioOutcome, RadioSeed};
+pub use release_types::AlbumRow;
 pub use search_back::{SavedResults, SearchBack};
 pub use similar::{SimilarHits, SimilarKind, SimilarOutcome};
 
@@ -162,6 +164,7 @@ pub enum Msg {
     Paste(String),
     Resize,
     ArtistsLoaded(Vec<Artist>),
+    ReleaseTypesLoaded(HashMap<String, ReleaseType>),
     AlbumsLoaded {
         artist_key: String,
         albums: Vec<Album>,
@@ -278,7 +281,6 @@ pub enum Msg {
     CavaDead(String),
     /// The epoch tells a stale timer from the current one.
     ClearStatus(u64),
-    /// The message about a newer release.
     UpdateAvailable(String),
     SleepTimer {
         epoch: u64,
@@ -296,6 +298,7 @@ pub struct Browser {
     pub focus: BrowserCol,
     pub albums_for: Option<String>,
     pub tracks_for: Option<String>,
+    pub release_types: Option<HashMap<String, ReleaseType>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -314,6 +317,7 @@ impl Default for Browser {
             focus: BrowserCol::Artists,
             albums_for: None,
             tracks_for: None,
+            release_types: None,
         }
     }
 }
@@ -322,14 +326,11 @@ pub struct PlaylistsView {
     pub list: FilteredList<crate::plex::Playlist>,
     pub focus: PlaylistsCol,
     pub tracks: FilteredList<Track>,
-    /// The playlist whose items are loaded.
     pub tracks_for: Option<String>,
     pub tracks_total: Option<usize>,
     pub preview_cache: HashMap<String, Vec<Track>>,
-    /// When the playlist list was last requested.
     pub requested_at: Option<Instant>,
     pub list_epoch: u64,
-    /// A list request is in flight.
     pub loading: bool,
     /// A list reply may have been read while an edit ran, so its counts can be off.
     pub unsure: bool,
@@ -714,7 +715,6 @@ impl App {
         let tx = self.msg_tx.clone();
         std::thread::spawn(move || {
             std::thread::sleep(COVER_DWELL);
-            // The receiver is gone at shutdown (and in tests).
             let _ = tx.send(Msg::ArtDue);
         });
     }

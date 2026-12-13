@@ -138,6 +138,8 @@ pub struct UiConfig {
     pub visualizer_bar_gap: u16,
     /// "year", "year_desc" or "title".
     pub album_sort: String,
+    /// Group an artist's albums by release type in the Browser.
+    pub release_types: bool,
     /// After this many seconds `<` restarts the track (0 = always go back).
     pub prev_restart_secs: u64,
     /// Playlist numbering: "position" (1..N) or "none".
@@ -359,6 +361,7 @@ impl Default for UiConfig {
             visualizer_bar_width: 3,
             visualizer_bar_gap: 1,
             album_sort: "year".into(),
+            release_types: true,
             prev_restart_secs: 3,
             playlist_numbering: "position".into(),
             preview_tracks: 500,

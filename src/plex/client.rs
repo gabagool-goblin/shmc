@@ -11,7 +11,7 @@ pub struct PlaylistPage {
     pub total: Option<usize>,
 }
 
-const LIST_PAGE_SIZE: usize = 500;
+pub(crate) const LIST_PAGE_SIZE: usize = 500;
 
 /// Tracks per create/append request; the `uri` has to stay a sane length.
 pub(super) const SAVE_CHUNK: usize = 100;

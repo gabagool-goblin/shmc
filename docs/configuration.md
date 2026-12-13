@@ -113,6 +113,7 @@ queue_columns = ["title", "artist", "album", "len"]  # Also track, year and code
 column_weights = [30, 24, 46] # Title, Artist and Album widths; 0 = hidden
 playlist_numbering = "position"  # position or none
 album_sort = "year"           # year, year_desc or title
+release_types = true          # Group an artist's albums: Albums, Singles & EPs, Compilations, …
 scrolloff = 4                 # Rows kept visible beyond the cursor
 auto_follow = true            # Keep the playing track at the top of the Queue
 center_cursor = true          # Centre cursor when jumping to the playing track

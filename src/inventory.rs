@@ -441,6 +441,14 @@ pub const ALL: &[Setting] = &[
         applies: None,
     },
     Setting {
+        key: "ui.release_types",
+        label: "Release types",
+        help: "Group an artist's albums by release type in the Browser.",
+        kind: Kind::Bool,
+        group: "Interface",
+        applies: None,
+    },
+    Setting {
         key: "ui.prev_restart_secs",
         label: "Restart after",
         help: "Previous restarts the track after this many seconds, else goes back. 0 = always go back.",

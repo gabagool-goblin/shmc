@@ -759,7 +759,7 @@ async fn albums_loaded_applies_the_configured_order() {
     assert_eq!(keys, ["new", "old", "none"]);
 }
 
-async fn browser_with_albums(albums: Vec<Album>) -> TestApp {
+pub(super) async fn browser_with_albums(albums: Vec<Album>) -> TestApp {
     let mut app = new_app().await;
     app.tab = Tab::Browser;
     app.browser.artists.items = vec![Artist {
@@ -776,7 +776,7 @@ async fn browser_with_albums(albums: Vec<Album>) -> TestApp {
     app
 }
 
-fn album_by(key: &str, title: &str, artist: &str, year: Option<u32>) -> Album {
+pub(super) fn album_by(key: &str, title: &str, artist: &str, year: Option<u32>) -> Album {
     Album {
         rating_key: key.into(),
         title: title.into(),

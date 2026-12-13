@@ -12,6 +12,7 @@ All notable changes to shmc are documented here. The format follows
 - Playlists can be edited: `:add` adds tracks, an album or an artist through a picker or by name, `d` and `u` in the Playlists tab remove tracks and put them back, `J` and `K` move them, and `:rename` and `:delete` rename and delete a playlist (needs `plex.allow_writes`).
 - `shmc setup` asks which music library to use when the server has more than one, and whether to turn on `plex.report_playback`, `plex.allow_writes` and `ui.check_for_updates`.
 - `ui.check_for_updates`, off by default, asks GitHub for the latest release once per start and says when a newer one is out.
+- The Browser groups an artist's albums by release type (Albums, Singles & EPs, Compilations, Live, Soundtracks and others) when the server has them tagged; `ui.release_types` turns it off.
 
 ### Changed
 
