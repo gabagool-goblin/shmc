@@ -4,6 +4,12 @@ All notable changes to shmc are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- On macOS, mpv no longer grows to several hundred MB of memory while playing.
+
 ## 0.5.0 — 2026-12-13
 
 ### Added

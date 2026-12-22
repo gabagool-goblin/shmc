@@ -29,7 +29,6 @@ pub enum MpvCmd {
     /// `loadfile replace`: `playlist-clear` would leave the playing entry behind.
     Play(Vec<LoadItem>),
     Append(Vec<LoadItem>),
-    /// An image added to the playing file as a video track, for Now Playing.
     AddCover(PathBuf),
     /// Append, then move into place: mpv 0.36 has no `playlist-insert`.
     Insert {
@@ -40,7 +39,6 @@ pub enum MpvCmd {
     PlayIndex(usize),
     Remove(usize),
     Clear,
-    /// Stop but keep the playlist (`stop` would wipe it).
     Stop,
     TogglePause,
     /// Not `cycle`: it depends on mpv's state, which can be stale.
@@ -52,7 +50,6 @@ pub enum MpvCmd {
     SeekRel(f64),
     SeekAbs(f64),
     SetVolume(f64),
-    /// "inf" or "no". Not `cycle`: mpv treats these as numbers and increments.
     SetLoop {
         property: &'static str,
         on: bool,
@@ -66,14 +63,12 @@ pub enum MpvCmd {
         part: String,
         db: f64,
     },
-    /// The reply echoes `request_id`: mpv's answers have no other identity.
     GetProperty {
         name: String,
         request_id: u64,
     },
 }
 
-/// A media key: one of mpv's rebound keys, or a desktop media control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaKey {
     Toggle,
@@ -114,7 +109,6 @@ pub enum MpvEvent {
     Shutdown,
 }
 
-/// Unlinks the socket when the last clone drops, even without `shutdown`.
 struct SocketCleanup(PathBuf);
 
 impl Drop for SocketCleanup {
@@ -128,11 +122,8 @@ pub struct MpvHandle {
     pub tx: UnboundedSender<MpvCmd>,
     inner: std::sync::Arc<tokio::sync::Mutex<Child>>,
     sock: PathBuf,
-    /// A user setting shmc ignored at startup (e.g. `--log-file`).
     pub ignored_setting: Option<String>,
-    /// Leveling was asked for but shmc could not write its script.
     pub script_unwritten: bool,
-    /// Callers waiting on a `get_property` reply, by `request_id`.
     pending: std::sync::Arc<Pending>,
     next_request: std::sync::Arc<AtomicU64>,
     quitting: std::sync::Arc<AtomicBool>,
@@ -152,7 +143,6 @@ impl MpvHandle {
         &self.sock
     }
 
-    /// Authoritative, where a late `property-change` looks like a stalled player.
     pub async fn get_property(&self, name: &str) -> Result<Value> {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
@@ -168,7 +158,6 @@ impl MpvHandle {
                 Err(_) => Err(anyhow::anyhow!("mpv did not answer '{name}'")),
             }
         };
-        // The reader removes the slot on success.
         if reply.is_err() {
             self.pending.lock().await.remove(&id);
         }
@@ -181,7 +170,7 @@ const GET_PROPERTY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 
 pub const LEVELING_READY: &str = "user-data/shmc/leveling";
 
-/// mpv's arguments and the dropped `extra_args` entry; shmc's `--log-file` goes last.
+/// The arguments, and the `extra_args` entry that was dropped.
 fn build_args(
     cfg: &MpvConfig,
     sock: &Path,
@@ -198,8 +187,7 @@ fn build_args(
         "--idle=yes".into(),
         "--gapless-audio=yes".into(),
         "--keep-open=no".into(),
-        // A stream mpv cannot open would go to yt-dlp, whose command line
-        // carries the token. Before `extra_args`, so a user can turn it back on.
+        // yt-dlp's command line would carry the token.
         "--ytdl=no".into(),
         "--volume-max=100".into(),
         "--msg-level=all=warn".into(),
@@ -212,7 +200,6 @@ fn build_args(
     let mut ignored: Option<String> = None;
     for arg in &cfg.extra_args {
         if skip_value {
-            // The value of a dropped bare `--log-file`.
             skip_value = false;
             continue;
         }
@@ -236,7 +223,7 @@ fn build_args(
         args.push(arg.clone());
     }
     if let Some(fifo) = fifo {
-        // Last wins in mpv, so this must stay after `extra_args`.
+        // The last one wins in mpv.
         args.push(format!("--log-file={}", fifo.display()));
     }
     (args, ignored)
@@ -268,12 +255,16 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
         script.as_deref(),
     );
 
-    let child = match Command::new(&cfg.path)
+    let mut command = Command::new(&cfg.path);
+    command
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    #[cfg(target_os = "macos")]
+    command.env("MallocLargeCache", "0");
+    let child = match command
         .spawn()
         .with_context(|| format!("cannot start mpv at {}; is it installed?", cfg.path))
     {
@@ -343,7 +334,7 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
                 format!("{}\n", json!({"command": ["set_property", "volume", volume]})).as_bytes(),
             )
             .await;
-        // mpv's own media key bindings would act behind shmc's back, and STOP quits mpv.
+        // mpv's own binding for STOP quits mpv.
         let section: String = MEDIA_KEYS
             .iter()
             .map(|(key, word, _)| format!("{key} script-message shmc-media {word}\n"))
@@ -404,7 +395,6 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
 
 type Pending = tokio::sync::Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>;
 
-/// Routes mpv's replies to callers and its events to the UI.
 async fn read_events<R: tokio::io::AsyncRead + Unpin>(
     read: R,
     pending: &Pending,
@@ -504,7 +494,7 @@ fn mpv_log_pipe() -> Option<MpvLogPipe> {
     Some(MpvLogPipe { fifo, log, reader })
 }
 
-/// Drain the FIFO into `mpv.log`, redacted; the flag says the reader is done.
+/// The returned flag says the reader is done.
 fn spawn_log_reader(pipe: MpvLogPipe) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     struct DoneOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
     impl Drop for DoneOnDrop {
@@ -526,8 +516,7 @@ fn spawn_log_reader(pipe: MpvLogPipe) -> std::sync::Arc<std::sync::atomic::Atomi
                 return;
             }
         };
-        // The pre-opened handle reads EOF until mpv writes; keep it until the
-        // blocking open returns so mpv's own open never blocks.
+        // `pipe.reader` stays open until this returns, so mpv's own open never blocks.
         let reader = match std::fs::File::open(&pipe.fifo) {
             Ok(f) => f,
             Err(e) => {
@@ -545,8 +534,7 @@ fn spawn_log_reader(pipe: MpvLogPipe) -> std::sync::Arc<std::sync::atomic::Atomi
     done
 }
 
-/// Copy lines to `out`, redacted. Bytes, since mpv can log non-UTF-8 names;
-/// after a write error it keeps reading, or a full pipe would block mpv.
+/// mpv can log non-UTF-8 names, and a full pipe would block it.
 fn copy_redacted(mut reader: impl BufRead, out: &mut impl Write) {
     let mut buf = Vec::new();
     let mut failed = false;
@@ -570,7 +558,7 @@ fn copy_redacted(mut reader: impl BufRead, out: &mut impl Write) {
     }
 }
 
-/// mpv never opened its log: a write-open frees the reader stuck in `open`.
+/// A write-open frees a reader stuck in `open`.
 async fn abandon_log_pipe(fifo: &Path, done: &std::sync::atomic::AtomicBool) {
     use std::os::unix::fs::OpenOptionsExt;
     for _ in 0..50 {
@@ -583,7 +571,7 @@ async fn abandon_log_pipe(fifo: &Path, done: &std::sync::atomic::AtomicBool) {
     let _ = std::fs::remove_file(fifo);
 }
 
-/// Unique per call: the clock can be coarse, so a counter fills the low bits.
+/// The clock can be coarse, so a counter fills the low bits.
 fn nonce() -> u128 {
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let now = std::time::SystemTime::now()
@@ -607,7 +595,6 @@ fn socket_path_from(run_dir: std::io::Result<PathBuf>) -> Result<PathBuf> {
 /// sweeping inside that window must not unlink it.
 const STALE_SOCKET_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Remove sockets a crashed shmc left: old and unanswered.
 fn remove_stale_sockets(dir: &Path, max_age: std::time::Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -646,7 +633,6 @@ fn remove_stale_pipes(dir: &Path, max_age: std::time::Duration) {
     }
 }
 
-/// An unreadable or future mtime counts as fresh.
 fn touched_longer_ago_than(
     path: &Path,
     now: std::time::SystemTime,
@@ -661,7 +647,6 @@ fn touched_longer_ago_than(
     }
 }
 
-/// Fails at once if mpv has already exited instead of waiting out the timeout.
 async fn connect_with_retry(
     sock: &PathBuf,
     timeout: std::time::Duration,
@@ -686,7 +671,6 @@ async fn connect_with_retry(
     }
 }
 
-/// The verb of an IPC line, for logging without the arguments.
 fn command_name(line: &str) -> String {
     serde_json::from_str::<Value>(line)
         .ok()
@@ -698,7 +682,7 @@ fn command_name(line: &str) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-/// Named arguments, as mpv 0.38 put `index` before `options`; a blank title is "Untitled".
+/// Named arguments: mpv 0.38 put `index` before `options`.
 fn loadfile_line(item: &LoadItem, flags: &str) -> String {
     let title = item.title.trim();
     let title = if title.is_empty() { "Untitled" } else { title };
@@ -726,7 +710,6 @@ fn cmd_to_lines(cmd: MpvCmd) -> Vec<String> {
         MpvCmd::Insert { index, append_at, items } => {
             let mut lines: Vec<String> =
                 items.iter().map(|item| loadfile_line(item, "append")).collect();
-            // Ascending, so each move leaves the next item's index untouched.
             for (i, _) in items.iter().enumerate() {
                 let from = append_at + i;
                 let to = index + i;

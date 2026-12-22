@@ -4,10 +4,8 @@
 use shmc::config::MpvConfig;
 use shmc::playback::{mpv, LoadItem, MpvCmd, MpvEvent};
 
-/// The tests share audio and log resources, so they run one at a time.
 static MPV_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// The last events seen, so a timeout says what did arrive.
 #[derive(Default)]
 struct Seen(std::collections::VecDeque<String>);
 
@@ -28,7 +26,6 @@ impl Seen {
     }
 }
 
-/// Briefly fold `playlist-pos` into `pos` and drop the transition's late `end-file`.
 async fn settle(events: &mut tokio::sync::mpsc::UnboundedReceiver<MpvEvent>, pos: &mut i64) {
     let until = tokio::time::Instant::now() + tokio::time::Duration::from_millis(400);
     loop {
@@ -46,7 +43,6 @@ fn item(url: String) -> LoadItem {
     LoadItem { url, title: "Test track".into() }
 }
 
-/// Asks, as a late event can be missed. An `end-file` fails unless `allow_stop`.
 async fn wait_for_property(
     handle: &mpv::MpvHandle,
     events: &mut tokio::sync::mpsc::UnboundedReceiver<MpvEvent>,
@@ -194,7 +190,6 @@ async fn mpv_gapless_advances_through_queue() {
     handle.shutdown().await;
 }
 
-/// `MpvCmd::Stop` keeps the playlist, which mpv's own `stop` would wipe.
 #[tokio::test]
 async fn mpv_stop_keeps_the_queue_playable() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -290,7 +285,6 @@ async fn mpv_stop_keeps_the_queue_playable() {
     handle.shutdown().await;
 }
 
-/// `playlist-move` must keep the playing entry playing, or shuffle restarts the song.
 #[tokio::test]
 async fn insert_and_move_keep_playing_entry() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -320,7 +314,6 @@ async fn insert_and_move_keep_playing_entry() {
         .send(MpvCmd::Insert { index: 1, append_at: 3, items: vec![item(mk(600))] })
         .expect("send insert");
     wait_for_property(&handle, &mut events, &mut seen, "playlist-count", 4, false, deadline).await;
-    // An insert is an append and a move; let both land before playing.
     let mut pos = 0i64;
     settle(&mut events, &mut pos).await;
 
@@ -335,14 +328,12 @@ async fn insert_and_move_keep_playing_entry() {
             .await;
     settle(&mut events, &mut pos).await;
 
-    // Moving forward must land on the final index too (`J` and shuffle).
     handle.tx.send(MpvCmd::Move { from: 0, to: 3 }).expect("send forward move");
     wait_for_property(&handle, &mut events, &mut seen, "playlist-pos", 3, false, deadline).await;
 
     handle.shutdown().await;
 }
 
-/// Replies are matched to `get_property` calls by request id.
 #[tokio::test]
 async fn mpv_answers_get_property_requests() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -366,13 +357,11 @@ async fn mpv_answers_get_property_requests() {
     let count = handle.get_property("playlist-count").await.expect("get_property playlist-count");
     assert_eq!(count.as_i64(), Some(1), "one track is playing: {count}");
 
-    // Each answer goes to its own request, not to whichever reply came first.
     let (a, b) =
         tokio::join!(handle.get_property("playlist-count"), handle.get_property("playlist-pos"));
     assert_eq!(a.expect("count").as_i64(), Some(1));
     assert_eq!(b.expect("pos").as_i64(), Some(0));
 
-    // A property mpv does not have is an error, not a silent null.
     assert!(
         handle.get_property("shmc-no-such-property").await.is_err(),
         "an unknown property must come back as an error"
@@ -381,7 +370,6 @@ async fn mpv_answers_get_property_requests() {
     handle.shutdown().await;
 }
 
-/// Media keys are rebound so each press reaches shmc, and STOP no longer quits mpv.
 #[tokio::test]
 async fn media_keys_come_back_as_events() {
     use std::io::Write;
@@ -429,8 +417,6 @@ async fn media_keys_come_back_as_events() {
     handle.shutdown().await;
 }
 
-/// Replacing the queue while playing must drop the old entry
-/// (`playlist-clear` keeps the playing file).
 #[tokio::test]
 async fn mpv_replaces_the_playing_queue() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -511,8 +497,6 @@ async fn mpv_replaces_the_playing_queue() {
     handle.shutdown().await;
 }
 
-/// mpv logs the full `loadfile` URL, token included; the redacting FIFO must
-/// keep the token off disk.
 #[tokio::test]
 async fn mpv_log_reaches_disk_redacted() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -534,7 +518,6 @@ async fn mpv_log_reaches_disk_redacted() {
     let url = format!("http://127.0.0.1:9/x?X-Plex-Token={token}");
     handle.tx.send(MpvCmd::Play(vec![item(url)])).expect("send play");
 
-    // Wait for the redacted URL, so a missing log cannot pass.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Ok(text) = std::fs::read_to_string(&log_path) {
@@ -568,7 +551,6 @@ async fn mpv_log_reaches_disk_redacted() {
     handle.shutdown().await;
 }
 
-/// An mpv that exits before it listens fails the start at once and leaves no log FIFO.
 #[tokio::test]
 async fn failed_mpv_start_leaves_no_log_pipe() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -595,8 +577,6 @@ async fn failed_mpv_start_leaves_no_log_pipe() {
     assert!(left.is_empty(), "log FIFO left behind: {left:?}");
 }
 
-/// The IPC socket lives in the private (0700) run dir, not the shared temp
-/// dir, and does not outlive mpv.
 #[tokio::test]
 async fn mpv_socket_private_and_removed_on_exit() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -630,7 +610,6 @@ async fn mpv_socket_private_and_removed_on_exit() {
     assert!(!sock.exists(), "shutdown must remove the socket at {}", sock.display());
 }
 
-/// A handle dropped without `shutdown` leaves no socket either.
 #[tokio::test]
 async fn dropping_the_mpv_handle_removes_its_socket() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -650,7 +629,6 @@ async fn dropping_the_mpv_handle_removes_its_socket() {
     assert!(!sock.exists(), "socket left behind at {}", sock.display());
 }
 
-/// After mpv is gone a question fails at once, not after the reply timeout.
 #[tokio::test]
 async fn get_property_fails_after_mpv_exit() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -679,8 +657,6 @@ async fn get_property_fails_after_mpv_exit() {
     );
 }
 
-/// The burst is bigger than the socket buffers: a writer that does not keep
-/// draining mpv's replies deadlocks and never reaches `playlist-play-index`.
 #[tokio::test]
 async fn long_queue_start_does_not_deadlock() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -728,7 +704,6 @@ async fn long_queue_start_does_not_deadlock() {
     handle.shutdown().await;
 }
 
-/// mpv.conf and scripts could write the token URL to disk; `MPV_HOME` holds both.
 #[tokio::test]
 async fn mpv_ignores_the_users_config_and_scripts() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -742,8 +717,7 @@ async fn mpv_ignores_the_users_config_and_scripts() {
     )
     .expect("write script");
 
-    // Every test that spawns mpv holds the lock, so nothing else reads the
-    // environment meanwhile.
+    // Every test that spawns mpv holds the lock, so nothing else reads the environment.
     std::env::set_var("MPV_HOME", &home);
     let cfg = MpvConfig {
         path: "mpv".into(),
@@ -801,7 +775,6 @@ async fn media_title_is_the_queue_entry_title() {
     handle.shutdown().await;
 }
 
-/// An image handed to `AddCover` becomes an external video track on the playing file.
 #[tokio::test]
 async fn cover_attaches_to_the_playing_file() {
     let _guard = MPV_TEST_LOCK.lock().await;
@@ -818,7 +791,6 @@ async fn cover_attaches_to_the_playing_file() {
     let url = "av://lavfi:sine=frequency=440:duration=60".to_string();
     handle.tx.send(MpvCmd::Play(vec![item(url)])).expect("send play");
     let mut seen = Seen::default();
-    // The app adds the cover on file-loaded, so the test does too.
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let ev = tokio::time::timeout_at(until, events.recv())
@@ -998,4 +970,21 @@ async fn leveling_script_keeps_the_next_files_gain_after_a_late_one() {
     assert_eq!(gain_once_loaded(&handle, &mut events).await, -2.0);
 
     handle.shutdown().await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mpv_starts_with_the_large_block_cache_off() {
+    use std::os::unix::fs::PermissionsExt;
+    let _guard = MPV_TEST_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let seen = dir.path().join("seen");
+    let fake = dir.path().join("mpv");
+    let script = format!("#!/bin/sh\nprintf %s \"$MallocLargeCache\" > '{}'\n", seen.display());
+    std::fs::write(&fake, script).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let cfg = MpvConfig { path: fake.display().to_string(), ..Default::default() };
+    assert!(mpv::spawn(&cfg).await.is_err(), "the stand-in exits without a socket");
+    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "0");
 }
