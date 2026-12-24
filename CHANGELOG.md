@@ -14,6 +14,7 @@ All notable changes to shmc are documented here. The format follows
 - Seeking while paused updates the time shown.
 - Going back to the Queue after a while no longer shows old visualizer bars for a moment.
 - shmc no longer stays open when mpv exits while a queue is loading.
+- `-log-file`, `--include` and `--` in `mpv.extra_args` can no longer make mpv write the Plex token to a log.
 
 ## 0.5.0 — 2026-12-13
 

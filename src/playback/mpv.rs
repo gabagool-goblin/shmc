@@ -202,7 +202,9 @@ fn build_args(
             skip_value = false;
             continue;
         }
-        if arg == "--log-file" {
+        // mpv takes its options with one dash too.
+        let option = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')).unwrap_or_default();
+        if option == "log-file" {
             warn!(
                 "ignoring `mpv.extra_args` entry {arg:?} and the value after it: a custom \
                  mpv log file would receive the unredacted Plex token"
@@ -211,7 +213,7 @@ fn build_args(
             skip_value = true;
             continue;
         }
-        if arg.starts_with("--log-file=") {
+        if option.starts_with("log-file=") {
             warn!(
                 "ignoring `mpv.extra_args` entry {arg:?}: a custom mpv log file would \
                  receive the unredacted Plex token"
@@ -219,12 +221,14 @@ fn build_args(
             ignored = Some(arg.clone());
             continue;
         }
-        args.push(arg.clone());
+        // Everything after a bare `--` is a file to mpv, the log option below included.
+        if arg != "--" {
+            args.push(arg.clone());
+        }
     }
-    if let Some(fifo) = fifo {
-        // The last one wins in mpv.
-        args.push(format!("--log-file={}", fifo.display()));
-    }
+    // The last one wins, over a file from `--include` too; empty means no log.
+    let log = fifo.map(|f| f.display().to_string()).unwrap_or_default();
+    args.push(format!("--log-file={log}"));
     (args, ignored)
 }
 
@@ -1152,7 +1156,8 @@ mod tests {
 
         let (args, ignored) = build_args(&cfg, sock, None, None);
         assert!(ignored.is_some());
-        assert!(!args.iter().any(|a| a.starts_with("--log-file")));
+        assert!(!args.iter().any(|a| a.contains("leak")), "{args:?}");
+        assert_eq!(args.last().map(String::as_str), Some("--log-file="));
 
         let cfg = MpvConfig {
             path: "mpv".into(),
@@ -1164,5 +1169,28 @@ mod tests {
         assert_eq!(ignored.as_deref(), Some("--log-file"));
         assert!(!args.iter().any(|a| a.contains("leak")), "{args:?}");
         assert!(args.iter().any(|a| a == "--ao=pulse"), "{args:?}");
+
+        for leak in [vec!["-log-file=/tmp/leak.log"], vec!["-log-file", "/tmp/leak.log"]] {
+            let extra_args = leak.iter().chain(&["-ao=pulse"]).map(|a| a.to_string()).collect();
+            let cfg = MpvConfig { extra_args, ..MpvConfig::default() };
+            let (args, ignored) = build_args(&cfg, sock, None, None);
+            assert_eq!(ignored.as_deref(), Some(leak[0]));
+            assert!(!args.iter().any(|a| a.contains("leak")), "{args:?}");
+            assert!(args.iter().any(|a| a == "-ao=pulse"), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn no_extra_arg_outranks_the_log_option() {
+        let extra_args = vec!["--include=/tmp/my.conf".into(), "--".into()];
+        let cfg = MpvConfig { extra_args, ..MpvConfig::default() };
+        let sock = Path::new("/tmp/shmc.sock");
+        for (fifo, last) in
+            [(None, "--log-file="), (Some(Path::new("/tmp/p")), "--log-file=/tmp/p")]
+        {
+            let (args, _) = build_args(&cfg, sock, fifo, None);
+            assert_eq!(args.last().map(String::as_str), Some(last));
+            assert!(!args.iter().any(|a| a == "--"), "{args:?}");
+        }
     }
 }
