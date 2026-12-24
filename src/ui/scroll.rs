@@ -1,7 +1,4 @@
-//! Scrolling shared by every list: one function turns the cursor into an
-//! offset, and [`ScrollStore`] keeps the offsets per list.
-
-/// Rows between the cursor and an edge before the view scrolls (vim's scrolloff).
+/// In rows, as vim's scrolloff.
 pub const DEFAULT_SCROLL_OFF: usize = 4;
 
 /// The margin shrinks in a short pane and gives way at the list's ends.
@@ -31,7 +28,6 @@ pub fn compute_offset(
     off.min(max_off)
 }
 
-/// Offset that centres `cursor` in the pane.
 pub fn center_offset(cursor: usize, visible: usize, total: usize) -> usize {
     if total == 0 || visible == 0 {
         return 0;
@@ -40,7 +36,6 @@ pub fn center_offset(cursor: usize, visible: usize, total: usize) -> usize {
     cursor.saturating_sub(visible / 2).min(total.saturating_sub(visible))
 }
 
-/// Offset that puts `cursor` on the top row, or as near as the list's end allows.
 pub fn top_offset(cursor: usize, visible: usize, total: usize) -> usize {
     if total == 0 || visible == 0 {
         return 0;
@@ -72,18 +67,17 @@ pub enum ScrollId {
     DiscoverTracks,
     DiscoverItems,
     Help,
-    /// The config screen's three panes.
     ConfigSettings,
     ConfigTheme,
     ConfigChecks,
 }
 
-/// Offsets, plus the visible heights recorded at draw time for page jumps.
+const LISTS: usize = ScrollId::ConfigChecks as usize + 1;
+
 #[derive(Debug, Default)]
 pub struct ScrollStore {
-    offsets: [usize; 14],
-    vis: [usize; 14],
-    /// The next draw centres this list's cursor.
+    offsets: [usize; LISTS],
+    vis: [usize; LISTS],
     pub center_once: Option<ScrollId>,
     /// Queue auto-follow: the cursor stays on the top row until the user browses.
     pub top_lock: Option<ScrollId>,
@@ -98,14 +92,12 @@ impl ScrollStore {
         self.offsets[id as usize]
     }
 
-    /// Pin the cursor to the top row ('o', or a track change under auto-follow).
     pub fn pin_top(&mut self, id: ScrollId) {
         self.top_lock = Some(id);
         self.top_once = None;
         self.top_anchor = None;
     }
 
-    /// Pin the cursor to the top row for one draw.
     pub fn pin_top_once(&mut self, id: ScrollId) {
         self.top_lock = None;
         self.top_once = Some(id);
@@ -122,7 +114,6 @@ impl ScrollStore {
         }
     }
 
-    /// Forget every top alignment for `id`.
     pub fn clear_top(&mut self, id: ScrollId) {
         if self.top_lock == Some(id) {
             self.top_lock = None;
@@ -144,7 +135,6 @@ impl ScrollStore {
         self.vis[id as usize]
     }
 
-    /// Compute and store this frame's offset.
     pub fn update(
         &mut self,
         id: ScrollId,
@@ -237,9 +227,9 @@ mod tests {
     fn page_jump_keeps_relative_row() {
         assert_eq!(page_jump(0, 20, 100, 1), 20);
         assert_eq!(page_jump(50, 20, 100, -1), 30);
-        assert_eq!(page_jump(95, 20, 100, 1), 99); // clamps at end
-        assert_eq!(page_jump(3, 20, 100, -1), 0); // clamps at start
-        assert_eq!(page_jump(0, 20, 5, 1), 4); // page larger than list
+        assert_eq!(page_jump(95, 20, 100, 1), 99);
+        assert_eq!(page_jump(3, 20, 100, -1), 0);
+        assert_eq!(page_jump(0, 20, 5, 1), 4);
     }
 
     #[test]
@@ -253,7 +243,6 @@ mod tests {
     fn top_offset_puts_cursor_on_first_row() {
         assert_eq!(top_offset(50, 20, 100), 50);
         assert_eq!(top_offset(2, 20, 100), 2);
-        // near the end the list clamps flush to the bottom
         assert_eq!(top_offset(99, 20, 100), 80);
         assert_eq!(top_offset(3, 20, 8), 0);
     }
@@ -265,7 +254,6 @@ mod tests {
         s.center_once = Some(ScrollId::Queue);
         assert_eq!(s.update(ScrollId::Queue, 50, 10, 100, 4), 45);
         assert!(s.center_once.is_none(), "center flag is consumed");
-        // other lists unaffected
         assert_eq!(s.offset(ScrollId::Help), 0);
     }
 
