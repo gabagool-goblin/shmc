@@ -39,7 +39,6 @@ impl Drop for StartFiles {
     }
 }
 
-/// Removes what a shmc no longer running left behind.
 fn remove_stale_files(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -84,6 +83,13 @@ pub enum CavaEvent {
     Started,
     /// cava could not start or exited on its own; carries a UI hint.
     Stopped(String),
+}
+
+impl CavaEvent {
+    /// Sent after a stop, or the last frame would stay up until the next start.
+    fn blank() -> Self {
+        Self::Frame(vec![0; BARS])
+    }
 }
 
 #[derive(Clone)]
@@ -179,6 +185,7 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
                         if let Some(c) = child.take() {
                             c.shutdown().await;
                         }
+                        let _ = ev_tx.send(CavaEvent::blank());
                     }
                     Some(CavaCmd::Shutdown) | None => {
                         keep = false;
@@ -194,7 +201,6 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
                         let _ = ev_tx.send(CavaEvent::Frame(f));
                     }
                     None => {
-                        // cava exited on its own
                         keep = false;
                         stop_at = None;
                         if let Some(c) = child.take() {
@@ -209,6 +215,7 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
                     if let Some(c) = child.take() {
                         c.shutdown().await;
                     }
+                    let _ = ev_tx.send(CavaEvent::blank());
                 }
             }
             if keep {
@@ -356,7 +363,6 @@ fn escape_toml_string(s: &str) -> String {
     out
 }
 
-/// `noise_reduction` of a style preset; an unknown style is `balanced`.
 pub fn preset_noise_reduction(style: &str) -> i64 {
     match style {
         "smooth" => 90,
@@ -365,7 +371,6 @@ pub fn preset_noise_reduction(style: &str) -> i64 {
     }
 }
 
-/// The numbers come range-checked; `source`, the only free text, is escaped.
 fn build_config(cfg: &CavaConfig, method: &str, source: &str) -> String {
     let s = cfg.settings();
     CONFIG_TEMPLATE
@@ -395,7 +400,6 @@ async fn spawn_with(
         .and_then(|mut f| f.write_all(build_config(cfg, method, source).as_bytes()))
         .context("writing cava config")?;
 
-    // cava's own stderr is the real reason when it refuses to start.
     let err_file =
         crate::cache::open_private(&files.err, false).context("creating cava stderr log")?;
 
@@ -429,7 +433,6 @@ async fn spawn_with(
     Ok((CavaHandle { child: tokio::sync::Mutex::new(child), _files: files }, rx))
 }
 
-/// The first non-blank lines of cava's stderr, with the hint some errors add.
 fn stderr_excerpt(path: &Path) -> String {
     std::fs::read_to_string(path)
         .map(|s| {
@@ -449,7 +452,7 @@ async fn read_frames(mut stdout: tokio::process::ChildStdout, tx: UnboundedSende
         match stdout.read_exact(&mut frame).await {
             Ok(_) => {
                 if tx.send(frame.clone()).is_err() {
-                    break; // UI gone
+                    break;
                 }
             }
             Err(_) => {
@@ -705,7 +708,6 @@ noise_reduction = 77
         control.shutdown();
     }
 
-    /// An idle player must not keep capturing audio.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_restart_tries_the_method_that_worked_first() {
@@ -807,6 +809,30 @@ noise_reduction = 77
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn stopping_cava_blanks_the_bars() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = format!("while true; do printf '{}'; sleep 0.01; done", "x".repeat(BARS));
+        let cfg = CavaConfig { pause_grace_secs: 0, ..fake_cava(dir.path(), &script) };
+        for stop in [CavaControl::stop, CavaControl::pause] {
+            let (control, mut events) = controller(cfg.clone());
+            control.play();
+            next_frame(&mut events).await;
+            stop(&control);
+
+            let mut last = Vec::new();
+            let quiet = std::time::Duration::from_millis(500);
+            while let Ok(Some(event)) = tokio::time::timeout(quiet, events.recv()).await {
+                if let CavaEvent::Frame(frame) = event {
+                    last = frame;
+                }
+            }
+            assert_eq!(last, [0; BARS]);
+            control.shutdown();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn controller_starts_and_stops_cava() {
         let dir = tempfile::tempdir().expect("tempdir");
         let script = format!("while true; do printf '{}'; sleep 0.01; done", "x".repeat(BARS));
@@ -834,7 +860,6 @@ noise_reduction = 77
         assert!(framed, "no frames arrived");
 
         control.stop();
-        // Drain frames already in flight.
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         while events.try_recv().is_ok() {}
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
