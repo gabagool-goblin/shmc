@@ -113,13 +113,11 @@ fn run() -> Result<()> {
 
     init_logging();
     let rt = tokio::runtime::Runtime::new().context("tokio runtime")?;
-    // Installed before anything needs cleaning up; see `lifecycle`.
     let mut signals = {
         let _enter = rt.enter();
         lifecycle::install_signal_handlers().context("installing signal handlers")?
     };
 
-    // Without a TTY there is nothing to edit, so `shmc config` acts like `--check`.
     if let Some(mode) = config_mode(&args) {
         let mut cfg = read_config_or_default(&config_path)?;
         cfg.set_themes_dir(&config_path);
@@ -169,7 +167,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
-    // A signal during startup abandons it; dropping kills a spawned mpv.
+    // Dropping an unfinished start kills a spawned mpv.
     lifecycle::begin_orderly();
     let mut client_id_failed = false;
     let client_id = if cfg.plex.report_playback || cfg.plex.allow_writes {
@@ -261,7 +259,6 @@ fn read_config_or_default(path: &PathBuf) -> Result<config::Config> {
     }
 }
 
-/// Runs setup when the config is missing or incomplete, or for `shmc setup`.
 fn load_or_setup(
     rt: &tokio::runtime::Runtime,
     config_path: &PathBuf,
@@ -364,7 +361,6 @@ fn log_command(rest: &[String]) -> Result<()> {
     })
 }
 
-/// A reader that stops early (`shmc log | head`) ends the output; it is not an error.
 fn to_stdout(write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>) -> Result<()> {
     match write(&mut std::io::stdout().lock()) {
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
@@ -372,17 +368,15 @@ fn to_stdout(write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>)
     }
 }
 
-/// Read lossily: mpv can log a non-UTF-8 file name.
+/// mpv can log a non-UTF-8 file name.
 fn log_tail(path: &std::path::Path, lines: usize) -> std::io::Result<Vec<String>> {
     let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
-    // Redacted on write too; this covers a line that slipped past.
     let text = redact::redact_secrets(&text);
     let all: Vec<&str> = text.lines().collect();
     let start = all.len().saturating_sub(lines);
     Ok(all[start..].iter().map(|l| (*l).to_string()).collect())
 }
 
-/// Rotated past this size, keeping one previous file.
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Redacts every write: `shmc.log` is pasted into bug reports.
@@ -392,7 +386,6 @@ impl<W: std::io::Write> std::io::Write for RedactedLog<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let text = String::from_utf8_lossy(buf);
         let text = redact::redact_secrets(&text);
-        // One event, one line; only the formatter's trailing newline stays.
         let (body, tail) = match text.strip_suffix('\n') {
             Some(body) => (body, "\n"),
             None => (text.as_str(), ""),
@@ -543,7 +536,7 @@ async fn start(cfg: config::Config, client_id: Option<String>) -> Result<Started
 
     let cava = if cfg.cava.enabled && cfg.ui.visualizer_pct > 0 {
         let (control, mut events) = playback::cava::controller(cfg.cava.clone());
-        // Frames wait for playback; keep the pane from reading "off".
+        // The pane would read "off" until playback starts.
         let _ = msg_tx.send(Msg::CavaReady);
         let fwd_tx = msg_tx.clone();
         tokio::spawn(async move {
@@ -580,7 +573,6 @@ async fn start(cfg: config::Config, client_id: Option<String>) -> Result<Started
     })
 }
 
-/// Only keys, pastes and resizes; anything else would be taken for a key.
 fn ui_msg(ev: crossterm::event::Event) -> Option<Msg> {
     use crossterm::event::Event;
 
@@ -625,7 +617,6 @@ fn spawn_keyboard_thread(tx: UnboundedSender<Msg>) {
         .expect("spawning the keyboard thread");
 }
 
-/// Redraw cap with the visualizer off; with it on, the cava framerate sets it.
 const DEFAULT_FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_millis(33);
 
 fn frame_interval(cava_enabled: bool, visualizer_pct: u16, framerate: u32) -> std::time::Duration {
@@ -635,12 +626,20 @@ fn frame_interval(cava_enabled: bool, visualizer_pct: u16, framerate: u32) -> st
     let fps = u64::from(framerate.max(1));
     std::time::Duration::from_micros(1_000_000 / fps)
 }
-/// The bar has one cell per ~3 s of a song and the text is whole seconds.
+
+/// Counted from the last deadline, so a late or slow draw does not lower the frame rate.
+fn next_draw(
+    due: std::time::Instant,
+    started: std::time::Instant,
+    budget: std::time::Duration,
+) -> std::time::Instant {
+    (due + budget).max(started + budget / 2)
+}
+
 const POS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
-/// A draw longer than this is logged (a cover payload can hold the frame).
+
 const SLOW_DRAW: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Slow, and the last such line is over a second old.
 fn slow_draw(
     elapsed: std::time::Duration,
     last_logged: Option<std::time::Instant>,
@@ -650,10 +649,9 @@ fn slow_draw(
         && last_logged.is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_secs(1))
 }
 
-/// Bounds one coalescing burst so a fast producer cannot starve painting.
+/// Keeps a fast producer from starving painting.
 const MAX_COALESCE: usize = 1024;
 
-/// What arrived since the last paint.
 #[derive(Default)]
 struct Redraw {
     /// any message other than a cava frame or a clock update
@@ -735,9 +733,8 @@ fn ui_loop(
     let mut cava_state = cava_wanted(&app);
     let mut frame_budget =
         frame_interval(cfg.cava.enabled, cfg.ui.visualizer_pct, cfg.cava.framerate());
-    let mut last_draw =
-        std::time::Instant::now().checked_sub(frame_budget).unwrap_or_else(std::time::Instant::now);
-
+    let mut last_draw = std::time::Instant::now();
+    let mut draw_due = last_draw;
     let mut last_slow_log: Option<std::time::Instant> = None;
 
     while let Some(msg) = started.msg_rx.blocking_recv() {
@@ -783,9 +780,9 @@ fn ui_loop(
             continue;
         }
 
-        let elapsed = last_draw.elapsed();
-        if elapsed < frame_budget {
-            std::thread::sleep(frame_budget - elapsed);
+        let wait = draw_due.saturating_duration_since(std::time::Instant::now());
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
             for _ in 0..MAX_COALESCE {
                 match started.msg_rx.try_recv() {
                     Ok(msg) => apply_msg(msg, &mut app, &mut redraw),
@@ -800,6 +797,7 @@ fn ui_loop(
 
         app.art.emitted = false;
         let drawn = std::time::Instant::now();
+        draw_due = next_draw(draw_due, drawn, frame_budget);
         terminal.draw(|f| ui::views::draw(f, &mut app))?;
         last_draw = std::time::Instant::now();
         let took = last_draw.duration_since(drawn);
@@ -960,6 +958,21 @@ mod tests {
         let pos = Redraw { pos: true, ..Redraw::default() };
         assert!(wants_redraw(&pos, false, true));
         assert!(!wants_redraw(&pos, false, false));
+    }
+
+    #[test]
+    fn late_draws_keep_the_frame_rate() {
+        use std::time::{Duration, Instant};
+        let budget = Duration::from_millis(16);
+        let t0 = Instant::now();
+        let mut due = t0;
+        for _ in 0..600 {
+            due = next_draw(due, due + Duration::from_millis(3), budget);
+        }
+        assert_eq!(due - t0, budget * 600);
+
+        let idle = t0 + Duration::from_secs(60);
+        assert_eq!(next_draw(t0, idle, budget), idle + budget / 2, "no burst after a pause");
     }
 
     #[test]

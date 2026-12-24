@@ -10,6 +10,7 @@ All notable changes to shmc are documented here. The format follows
 
 - On macOS, mpv no longer grows to several hundred MB of memory while playing.
 - When a cover fails to load, the previous album's cover no longer stays on screen.
+- The visualizer draws at the frame rate set in `cava.framerate`.
 
 ## 0.5.0 — 2026-12-13
 
