@@ -261,7 +261,6 @@ async fn mpv_stop_keeps_the_queue_playable() {
         }
     }
 
-    // Stop, then clear, as `D` does: a bare clear would keep the loaded entry.
     handle.tx.send(MpvCmd::Stop).expect("send stop");
     handle.tx.send(MpvCmd::Clear).expect("send clear");
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -536,7 +535,6 @@ async fn mpv_log_reaches_disk_redacted() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
-    // The token appears on several lines, not just the first.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let text = std::fs::read_to_string(&log_path).expect("mpv.log exists");
     assert!(!text.contains(&token), "the token reached {}:\n{text}", log_path.display());
@@ -655,6 +653,36 @@ async fn get_property_fails_after_mpv_exit() {
         "waited {:?} for a dead mpv",
         started.elapsed()
     );
+}
+
+#[tokio::test]
+async fn exit_during_a_queue_load_is_reported() {
+    let _guard = MPV_TEST_LOCK.lock().await;
+
+    let cfg = MpvConfig {
+        path: "mpv".into(),
+        extra_args: vec!["--ao=null".into()],
+        volume: 50.0,
+        ..MpvConfig::default()
+    };
+    for round in 0..3 {
+        let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
+        let _ = events.recv().await; // Ready
+        let items = (0..20_000).map(|i| item(format!("/nonexistent/{i}"))).collect();
+        handle.tx.send(MpvCmd::Append(items)).expect("send append");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        handle.shutdown().await;
+
+        let reported = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while let Some(ev) = events.recv().await {
+                if matches!(ev, MpvEvent::Shutdown) {
+                    return true;
+                }
+            }
+            false
+        });
+        assert!(reported.await.expect("events end"), "round {round}: the exit was lost");
+    }
 }
 
 #[tokio::test]

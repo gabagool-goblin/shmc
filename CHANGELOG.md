@@ -12,6 +12,7 @@ All notable changes to shmc are documented here. The format follows
 - When a cover fails to load, the previous album's cover no longer stays on screen.
 - The visualizer draws at the frame rate set in `cava.framerate`.
 - Seeking while paused updates the time shown.
+- shmc no longer stays open when mpv exits while a queue is loading.
 
 ## 0.5.0 — 2026-12-13
 

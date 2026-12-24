@@ -41,7 +41,6 @@ pub enum MpvCmd {
     Clear,
     Stop,
     TogglePause,
-    /// Not `cycle`: it depends on mpv's state, which can be stale.
     SetPause {
         paused: bool,
     },
@@ -354,10 +353,9 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
             reader_pending.lock().await.clear();
         });
 
+        let mut closed = false;
         while let Some(cmd) = rx.recv().await {
-            let cmds = cmd_to_lines(cmd);
-            let mut closed = false;
-            for line in cmds {
+            for line in cmd_to_lines(cmd) {
                 // Never log the payload: `loadfile` carries the token.
                 debug!(cmd = %command_name(&line), len = line.len(), "mpv send");
                 if write_half.write_all(line.as_bytes()).await.is_err()
@@ -372,8 +370,13 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
                 break;
             }
         }
-        reader.abort();
         rx.close();
+        if closed {
+            // The reader reports the exit once it reaches the end of the socket.
+            let _ = reader.await;
+        } else {
+            reader.abort();
+        }
         writer_pending.lock().await.clear();
     });
 
@@ -445,7 +448,6 @@ async fn read_events<R: tokio::io::AsyncRead + Unpin>(
 struct MpvLogPipe {
     fifo: PathBuf,
     log: PathBuf,
-    /// Opened before mpv starts so its write-open cannot block.
     reader: std::fs::File,
 }
 
@@ -480,7 +482,6 @@ fn mpv_log_pipe() -> Option<MpvLogPipe> {
         return None;
     }
 
-    // O_NONBLOCK: a blocking read-open would wait for mpv, which is not spawned yet.
     let reader =
         match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&fifo) {
             Ok(f) => f,
