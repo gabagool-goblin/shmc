@@ -1,6 +1,5 @@
 use super::*;
 
-/// A resize clears the screen, so the cover must repaint.
 #[tokio::test]
 async fn resize_repaints_cover() {
     let mut app = new_app().await;
@@ -9,7 +8,6 @@ async fn resize_repaints_cover() {
     assert_eq!(app.art.shown_rect, None);
 }
 
-/// The cover is painted once, then its cells are skipped.
 #[tokio::test]
 async fn album_art_is_painted_once_then_skipped() {
     let (mut app, mut terminal) = app_with_cover().await;
@@ -20,13 +18,11 @@ async fn album_art_is_painted_once_then_skipped() {
     );
 }
 
-/// Draws a frame; whether the cover is in it.
 fn cover_drawn(terminal: &mut Terminal<TestBackend>, app: &mut App) -> bool {
     terminal.draw(|f| views::draw(f, app)).unwrap();
     app.art.shown_rect.is_some()
 }
 
-/// Back on the Queue tab the cover waits for the dwell; the rest draws first.
 #[tokio::test]
 async fn cover_follows_queue_tab_after_dwell() {
     let (mut app, mut terminal) = app_with_cover().await;
@@ -43,7 +39,6 @@ async fn cover_follows_queue_tab_after_dwell() {
     assert!(app.art.hold_until.is_none());
 }
 
-/// A deadline from an earlier visit must not let the image through on re-entry.
 #[tokio::test]
 async fn each_queue_visit_gets_a_fresh_dwell() {
     let (mut app, mut terminal) = app_with_cover().await;
@@ -59,7 +54,6 @@ async fn each_queue_visit_gets_a_fresh_dwell() {
     assert!(!cover_drawn(&mut terminal, &mut app), "stale deadline let the image through");
 }
 
-/// A new cover is not delayed; a resize starts a dwell.
 #[tokio::test]
 async fn new_cover_is_immediate_and_resize_holds() {
     let (mut app, mut terminal) = app_with_cover().await;
@@ -112,7 +106,6 @@ fn thumb_requests(plex: &mut tokio::sync::mpsc::UnboundedReceiver<PlexCmd>) -> V
     paths
 }
 
-/// The next track of the same album neither requests nor re-encodes the cover.
 #[tokio::test]
 async fn same_album_track_keeps_the_cover() {
     let (mut app, _terminal, mut plex) = app_showing_album_cover().await;
@@ -123,7 +116,6 @@ async fn same_album_track_keeps_the_cover() {
     assert_eq!((app.art.shown_rect, app.art.prepared_rect), (shown, prepared));
 }
 
-/// A cover for the path already showing changes nothing.
 #[tokio::test]
 async fn cover_for_shown_path_is_noop() {
     let (mut app, _terminal, _plex) = app_showing_album_cover().await;
@@ -137,7 +129,6 @@ async fn cover_for_shown_path_is_noop() {
     assert_eq!(app.art.hold_until, hold);
 }
 
-/// Another album's cover is requested once and can retry; a track without one drops it.
 #[tokio::test]
 async fn new_cover_loads_once() {
     let (mut app, _terminal, mut plex) = app_showing_album_cover().await;
@@ -158,7 +149,20 @@ async fn new_cover_loads_once() {
     assert!(app.art.shown_rect.is_none() && app.art.thumb.is_none());
 }
 
-/// Square art caps the art width at `art_pct`, so the queue keeps its Artist/Album columns.
+#[tokio::test]
+async fn failed_cover_replaces_the_previous_album_cover() {
+    let (mut app, mut terminal, _plex) = app_showing_album_cover().await;
+    app.handle_msg(playlist_pos(2));
+    app.handle_msg(Msg::ArtFailed { thumb_path: AL1_THUMB.into() });
+    assert!(app.art.img.is_some(), "another path's failure dropped the cover");
+
+    app.handle_msg(Msg::ArtFailed { thumb_path: "/library/metadata/al2/thumb".into() });
+    terminal.draw(|f| views::draw(f, &mut app)).unwrap();
+    let screen = flatten(&terminal);
+    assert!(screen.contains("No cover"), "{screen}");
+    assert!(!screen.contains('▀'), "the old cover is still drawn\n{screen}");
+}
+
 #[tokio::test]
 async fn square_art_pane_respects_the_percentage_cap() {
     let mut app = new_app().await;
@@ -231,7 +235,6 @@ async fn disabling_art_gives_the_queue_full_width() {
     assert!(!frame.contains("No cover"), "no empty art placeholder\n{frame}");
 }
 
-/// In a height-limited pane the empty-cover box fills the rows above the metadata.
 #[tokio::test]
 async fn cover_box_fills_height_limited_pane() {
     let mut app = new_app().await;
@@ -281,7 +284,6 @@ fn art_ready(thumb: &str, file: Option<&str>) -> Msg {
     Msg::ArtReady { thumb_path: thumb.into(), img, file: file.map(Into::into) }
 }
 
-/// The paths of the covers sent to mpv so far.
 fn covers_sent(
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<mpv::MpvCmd>,
 ) -> Vec<std::path::PathBuf> {
@@ -294,7 +296,6 @@ fn covers_sent(
     paths
 }
 
-/// Each loaded file gets the cover once, and only when its own art is ready.
 #[tokio::test]
 async fn cover_goes_to_mpv_once_per_file() {
     let (mut app, mut rx) = app_awaiting_cover().await;
@@ -314,7 +315,6 @@ async fn cover_goes_to_mpv_once_per_file() {
     assert!(covers_sent(&mut rx).is_empty(), "the old album's cover went to the new file");
 }
 
-/// A cover that is not cached in a file cannot be handed to mpv.
 #[tokio::test]
 async fn cover_needs_a_cached_file() {
     let (mut app, mut rx) = app_awaiting_cover().await;
@@ -323,7 +323,6 @@ async fn cover_needs_a_cached_file() {
     assert!(covers_sent(&mut rx).is_empty(), "no file, yet a cover was sent");
 }
 
-/// With the cover off, nothing reaches mpv.
 #[tokio::test]
 async fn cover_not_sent_when_off() {
     let (mut app, mut rx) = app_awaiting_cover().await;

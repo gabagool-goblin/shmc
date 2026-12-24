@@ -218,7 +218,11 @@ impl App {
             Msg::ConnectionChecked { epoch, ok } => self.connection_checked(epoch, ok),
             Msg::UpdateAvailable(msg) => self.update_available(msg),
             Msg::ArtFailed { thumb_path } => {
-                if self.art.requested.as_deref() == Some(thumb_path.as_str()) {
+                if self.current_thumb_path().as_deref() == Some(thumb_path.as_str())
+                    && self.art.thumb.as_deref() != Some(thumb_path.as_str())
+                {
+                    self.art.clear();
+                } else if self.art.requested.as_deref() == Some(thumb_path.as_str()) {
                     self.art.requested = None;
                 }
             }
@@ -304,7 +308,6 @@ impl App {
         self.level_around_current();
     }
 
-    /// The guard ends on its expected value, count or deadline.
     fn stale_position(&mut self, pos: usize) -> bool {
         let Some(guard) = self.expect_pos.as_mut() else {
             return false;
@@ -329,7 +332,7 @@ impl App {
                     if let Some(v) = value.as_ref().and_then(|v| v.as_f64()) {
                         self.position = v;
                         self.report_position(v);
-                        // a failing file never gets a playback time: the sign a track really plays
+                        // a failing file never gets a playback time
                         if v > 0.0 {
                             self.err_streak = 0;
                             self.failed_at = None;
@@ -472,7 +475,6 @@ impl App {
         })
     }
 
-    /// The cover goes to mpv once per file, when both the file and its art are ready.
     fn attach_cover(&mut self) {
         if !(self.now_playing_cover && self.cover_due && !self.stopped) {
             return;
@@ -504,7 +506,6 @@ impl App {
         let _ = self.plex.tx.send(PlexCmd::LoadThumb { path });
     }
 
-    /// Shows the bulk audio info at once, then asks for the full metadata.
     pub(super) fn fetch_audio_for_current(&mut self) {
         self.retry_failed_track_info();
         let Some(t) = self.current_track() else {
