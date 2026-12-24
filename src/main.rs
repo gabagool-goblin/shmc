@@ -638,6 +638,11 @@ fn next_draw(
 
 const POS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// While paused only a seek moves the clock, and no later update would repaint it.
+fn clock_due(paused: bool, since_draw: std::time::Duration) -> bool {
+    paused || since_draw >= POS_INTERVAL
+}
+
 const SLOW_DRAW: std::time::Duration = std::time::Duration::from_millis(150);
 
 fn slow_draw(
@@ -775,7 +780,7 @@ fn ui_loop(
         app.sync_now_playing();
 
         let viz_on = app.tab == Tab::Queue && app.ui.visualizer_pct > 0;
-        let pos_due = last_draw.elapsed() >= POS_INTERVAL;
+        let pos_due = clock_due(app.paused, last_draw.elapsed());
         if !wants_redraw(&redraw, viz_on, pos_due) {
             continue;
         }
@@ -958,6 +963,14 @@ mod tests {
         let pos = Redraw { pos: true, ..Redraw::default() };
         assert!(wants_redraw(&pos, false, true));
         assert!(!wants_redraw(&pos, false, false));
+    }
+
+    #[test]
+    fn seek_while_paused_repaints_the_clock() {
+        let just_drawn = std::time::Duration::from_millis(5);
+        assert!(clock_due(true, just_drawn));
+        assert!(!clock_due(false, just_drawn));
+        assert!(clock_due(false, POS_INTERVAL));
     }
 
     #[test]
