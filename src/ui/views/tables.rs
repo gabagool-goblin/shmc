@@ -20,13 +20,11 @@ pub(super) fn track_number_width(bound: usize) -> u16 {
     digits(bound).max(TRACK_NUMBER_MIN_WIDTH)
 }
 
-/// The narrowest a weighted column is drawn.
 const WEIGHTED_COL_MIN: u16 = 6;
 
 /// At these weights each table uses its own `defaults`, which weights cannot express.
 const DEFAULT_WEIGHTS: [u32; 3] = [30, 24, 46];
 
-/// A track table's shown text columns; constraints, headers and cells all read it.
 #[derive(Clone, Copy)]
 pub(super) struct TrackCols {
     /// `ui.column_weights`: Title, Artist, Album.
@@ -41,7 +39,6 @@ impl TrackCols {
         Self { weights, order, defaults }
     }
 
-    /// Title, Artist, Album order: Queue, Playlists and the album drill-in.
     pub(super) fn plain(weights: [u32; 3], defaults: [Constraint; 3]) -> Self {
         Self::new(weights, [0, 1, 2], defaults)
     }
@@ -92,7 +89,6 @@ pub(super) const SEARCH_HIT_COLS: [Constraint; 3] =
 pub(super) const SEARCH_TRACK_COLS: [Constraint; 3] =
     [Constraint::Percentage(34), Constraint::Percentage(24), Constraint::Min(ALBUM_COL_MIN)];
 
-/// Width of the Len column: the longest track's time, at least `LEN_COL_MIN`.
 pub(super) fn len_col_width(longest_ms: Option<u64>) -> u16 {
     let w = longest_ms.map_or(0, |ms| theme::format_time(ms as f64 / 1000.0).len());
     (w as u16).max(theme::LEN_COL_MIN)
@@ -108,7 +104,10 @@ pub(super) fn track_headers(num_w: Option<u16>, tc: &TrackCols) -> Vec<HeaderSpe
     v
 }
 
-/// The Queue's columns in display order; constraints, headers and cells all read it.
+fn number_width(n: Option<u32>) -> u16 {
+    n.map_or(0, |n| n.checked_ilog10().unwrap_or(0) as u16 + 1)
+}
+
 pub(super) struct QueueCols {
     cols: Vec<QueueColumn>,
     weights: [u32; 3],
@@ -118,7 +117,6 @@ pub(super) struct QueueCols {
     codec_w: u16,
 }
 
-/// Codec values longer than this are ellipsized.
 const CODEC_COL_MAX: u16 = 8;
 
 impl QueueCols {
@@ -129,9 +127,10 @@ impl QueueCols {
         tracks: &[crate::plex::Track],
         width: u16,
     ) -> Self {
-        let digits = |n: Option<u32>| n.map_or(0, |n| n.to_string().len() as u16);
-        let codec = |t: &crate::plex::Track| {
-            t.audio.codec.as_ref().map_or(0, |c| theme::str_width(c) as u16)
+        // Scans the whole queue on every frame, so only for listed columns.
+        let widest = |col: QueueColumn, width: fn(&crate::plex::Track) -> u16| {
+            let shown = listed.contains(&col);
+            tracks.iter().filter(|_| shown).map(width).max().unwrap_or(0)
         };
         let mut qc = Self {
             cols: listed
@@ -141,9 +140,12 @@ impl QueueCols {
                 .collect(),
             weights,
             len_w: len_col_width(tracks.iter().filter_map(|t| t.duration_ms).max()),
-            track_w: tracks.iter().map(|t| digits(t.track_no)).max().unwrap_or(0).max(1),
-            year_w: tracks.iter().map(|t| digits(t.year)).max().unwrap_or(0).max(4),
-            codec_w: tracks.iter().map(codec).max().unwrap_or(0).clamp(5, CODEC_COL_MAX),
+            track_w: widest(QueueColumn::Track, |t| number_width(t.track_no)).max(1),
+            year_w: widest(QueueColumn::Year, |t| number_width(t.year)).max(4),
+            codec_w: widest(QueueColumn::Codec, |t| {
+                t.audio.codec.as_ref().map_or(0, |c| theme::str_width(c) as u16)
+            })
+            .clamp(5, CODEC_COL_MAX),
         };
         for extra in [QueueColumn::Codec, QueueColumn::Year, QueueColumn::Track] {
             if qc.min_width() <= width as u32 {
@@ -270,7 +272,6 @@ pub(super) fn build_track_rows(
     rows
 }
 
-/// A Playlists or Search track row: optional number, the shown text columns, Len.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plain_track_cells(
     t: &crate::plex::Track,
@@ -325,7 +326,6 @@ impl HeaderSpec {
     }
 }
 
-/// Header, rule and rows area; widths computed once so header and cells match the Table.
 pub(super) struct TableFrame {
     pub(super) rows: Rect,
     pub(super) col_w: Vec<u16>,
@@ -364,7 +364,6 @@ pub(super) fn table_frame(
                     spans.push(Span::raw(" "));
                 }
                 let w = col_w.get(i).copied().unwrap_or(0);
-                // not dim: too faint for a header
                 spans.push(Span::styled(header_cell(h.label, w, h.right), theme::text()));
             }
             let r = Rect { x: content.x, y, width: content.width, height: 1 };
@@ -392,7 +391,6 @@ pub(super) fn table_frame(
     TableFrame { rows, col_w, bar }
 }
 
-/// Column widths as the Table lays them out (1-cell spacing).
 fn layout_widths(cols: &[Constraint], width: u16) -> Vec<u16> {
     if width == 0 {
         return vec![0; cols.len()];
@@ -487,15 +485,12 @@ mod tests {
         for width in [30u16, 61, 100, 157] {
             let w = weighted_widths(&cols([1, 1, 98]), width);
             assert!(w[0] >= WEIGHTED_COL_MIN && w[1] >= WEIGHTED_COL_MIN, "{width}: {w:?}");
-            // the gaps and the Len column are not shared out
             assert_eq!(w.iter().sum::<u16>() + 3, width, "{width}: {w:?}");
         }
-        // too narrow for the minimum
         let w = weighted_widths(&cols([1, 1, 98]), 14);
         assert_eq!(w.iter().sum::<u16>() + 3, 14, "{w:?}");
     }
 
-    /// Narrow default tables squeeze Album before Title and Artist.
     #[test]
     fn narrow_default_tables_keep_title_before_album() {
         for (defaults, title) in [(TRACK_LEGACY, 0), (SEARCH_HIT_COLS, 1), (SEARCH_TRACK_COLS, 0)] {
@@ -510,7 +505,6 @@ mod tests {
         }
     }
 
-    /// `m:ss` and `mm:ss` share a width; an hour-long track widens it just enough.
     #[test]
     fn len_column_as_wide_as_its_times() {
         assert_eq!(len_col_width(None), theme::LEN_COL_MIN);
