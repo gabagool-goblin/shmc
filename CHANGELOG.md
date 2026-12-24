@@ -9,6 +9,7 @@ All notable changes to shmc are documented here. The format follows
 ### Fixed
 
 - On macOS, mpv no longer grows to several hundred MB of memory while playing.
+- When a cover fails to load, the previous album's cover no longer stays on screen.
 
 ## 0.5.0 — 2026-12-13
 
