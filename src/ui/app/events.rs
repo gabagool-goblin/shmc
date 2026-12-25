@@ -398,6 +398,7 @@ impl App {
                 _ => {}
             },
             MpvEvent::EndFile { reason } => {
+                self.restore.seek = None;
                 self.report_end(&reason);
                 if reason == "error" {
                     self.err_streak += 1;

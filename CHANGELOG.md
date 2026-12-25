@@ -13,6 +13,7 @@ All notable changes to shmc are documented here. The format follows
 - The visualizer draws at the frame rate set in `cava.framerate`.
 - Seeking while paused updates the time shown.
 - Going back to the Queue after a while no longer shows old visualizer bars for a moment.
+- Removing a track right after start no longer moves the saved position to another track, or loses it.
 - shmc no longer stays open when mpv exits while a queue is loading.
 - `-log-file`, `--include` and `--` in `mpv.extra_args` can no longer make mpv write the Plex token to a log.
 
