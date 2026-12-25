@@ -3,7 +3,7 @@
 
 use ratatui::style::Style;
 use ratatui::text::Span;
-use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::char::{canonical_combining_class, compose};
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug, Default)]
@@ -16,7 +16,6 @@ pub struct ListFilter {
 }
 
 impl ListFilter {
-    /// A non-empty needle is active even when it matches nothing.
     pub fn is_active(&self) -> bool {
         !self.text.is_empty()
     }
@@ -53,7 +52,7 @@ impl ListFilter {
         }
     }
 
-    /// Real index -> filtered cursor, to keep the cursor on its item across a refresh.
+    /// Real index -> filtered cursor.
     pub fn cursor_of(&self, real: usize) -> Option<usize> {
         if self.text.is_empty() {
             Some(real)
@@ -62,7 +61,6 @@ impl ListFilter {
         }
     }
 
-    /// The "filter: text (n/m)" line, None when inactive.
     pub fn indicator(&self, total: usize) -> Option<String> {
         if self.text.is_empty() {
             return None;
@@ -71,7 +69,7 @@ impl ListFilter {
     }
 }
 
-/// Each char keeps its original range; combining marks go with their base, as in the needle.
+/// Each char keeps its original range; chars that compose are kept together, as in the needle.
 fn normalize_mapped(s: &str) -> (Vec<char>, Vec<(usize, usize)>) {
     let chars: Vec<char> = s.chars().collect();
     let mut norm = Vec::new();
@@ -79,7 +77,13 @@ fn normalize_mapped(s: &str) -> (Vec<char>, Vec<(usize, usize)>) {
     let mut i = 0usize;
     while i < chars.len() {
         let mut j = i + 1;
+        let mut composed = chars[i];
         while j < chars.len() {
+            if let Some(c) = compose(composed, chars[j]) {
+                composed = c;
+                j += 1;
+                continue;
+            }
             let produced: Vec<char> = chars[j].to_string().nfkc().collect();
             if !produced.is_empty() && produced.iter().all(|&c| canonical_combining_class(c) != 0) {
                 j += 1;
@@ -103,7 +107,6 @@ fn normalize(s: &str) -> Vec<char> {
     s.nfkc().flat_map(|c| c.to_lowercase()).collect()
 }
 
-/// A needle normalized once, to test many rows against.
 pub struct Needle(Vec<char>);
 
 impl Needle {
@@ -112,7 +115,14 @@ impl Needle {
     }
 
     pub fn found_in(&self, text: &str) -> bool {
-        self.0.is_empty() || find(&normalize_mapped(text).0, &self.0).is_some()
+        if self.0.is_empty() {
+            return true;
+        }
+        if !text.is_ascii() {
+            return find(&normalize(text), &self.0).is_some();
+        }
+        let same = |(b, c): (&u8, &char)| char::from(b.to_ascii_lowercase()) == *c;
+        text.as_bytes().windows(self.0.len()).any(|w| w.iter().zip(&self.0).all(same))
     }
 }
 
@@ -155,7 +165,6 @@ fn find(hay: &[char], ndl: &[char]) -> Option<usize> {
     hay.windows(ndl.len()).position(|w| w == ndl)
 }
 
-/// Split `text` into spans, styling the matches with `hit`.
 pub fn highlight<'a>(text: &'a str, needle: &str, base: Style, hit: Style) -> Vec<Span<'a>> {
     let ranges = match_ranges(text, needle);
     if ranges.is_empty() {
@@ -198,7 +207,6 @@ mod tests {
 
     #[test]
     fn nfkc_fullwidth_and_halfwidth() {
-        // full-width latin vs ascii needle
         assert!(matches("ＧＯＲＧＯＮ", "gorgon"));
         // half-width katakana folds to full-width (ﾃ is TE, not DE)
         assert!(matches("ﾃｽﾛｳ", "テスロウ"));
@@ -217,8 +225,15 @@ mod tests {
     }
 
     #[test]
+    fn decomposed_hangul_matches_composed() {
+        let title = "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af} x";
+        assert!(matches(title, "한"));
+        assert!(matches("한글", "\u{1112}\u{1161}\u{11ab}"));
+        assert_eq!(match_ranges(title, "글"), vec![(3, 6)]);
+    }
+
+    #[test]
     fn match_ranges_maps_back_to_original_chars() {
-        // highlight spans must cover the original (wide) characters
         let r = match_ranges("Starfall!", "fall");
         assert_eq!(r, vec![(4, 8)]);
         let r = match_ranges("デスロウ", "デス");
@@ -268,7 +283,6 @@ mod tests {
         assert_eq!(f.cursor_of(3), Some(2));
         assert_eq!(f.cursor_of(0), None);
 
-        // inactive filter is identity
         f.clear();
         assert_eq!(f.real(2, 4), 2);
         assert_eq!(f.cursor_of(3), Some(3));
@@ -293,7 +307,6 @@ mod tests {
         assert!(f.is_active(), "non-empty needle stays active");
         assert_eq!(f.len(4), 0, "no matches -> empty list");
         assert_eq!(f.cursor_of(0), None);
-        // indicator distinguishes "(0/4)" from the inactive None
         assert_eq!(f.indicator(4).as_deref(), Some("filter: zzz (0/4)"));
     }
 }

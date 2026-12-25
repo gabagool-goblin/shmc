@@ -15,6 +15,7 @@ All notable changes to shmc are documented here. The format follows
 - Going back to the Queue after a while no longer shows old visualizer bars for a moment.
 - Removing a track right after start no longer moves the saved position to another track, or loses it.
 - Removing a large selection from a long queue no longer freezes shmc for a second or more.
+- Filtering a long list is faster, and finds Korean titles stored as separate letters.
 - shmc no longer stays open when mpv exits while a queue is loading.
 - `-log-file`, `--include` and `--` in `mpv.extra_args` can no longer make mpv write the Plex token to a log.
 
