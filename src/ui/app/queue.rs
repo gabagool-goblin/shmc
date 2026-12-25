@@ -30,7 +30,6 @@ impl PosGuard {
 }
 
 impl App {
-    /// Failures show here, not as `Msg::Error`, so they stay in request order.
     pub(super) fn apply_queue_outcome(&mut self, outcome: QueueOutcome) {
         match outcome {
             QueueOutcome::Tracks { tracks, confirm, action } => match action {
@@ -92,7 +91,6 @@ impl App {
         self.queue_outcome_local(action == QueueAction::Replace, outcome);
     }
 
-    /// An outcome already in hand, ordered like a request.
     pub(super) fn queue_outcome_local(&mut self, replaces: bool, outcome: QueueOutcome) {
         let id = self.issue_seq(replaces);
         let due = self.queue_seq.deliver(id, outcome);
@@ -105,7 +103,6 @@ impl App {
         }
     }
 
-    /// Appends without playing.
     pub fn add_tracks(&mut self, tracks: Vec<Track>, confirm: Confirm) {
         match self.append_playable(tracks) {
             0 => self.transient_err("no playable media for selection".into()),
@@ -113,7 +110,6 @@ impl App {
         }
     }
 
-    /// Built together so the queue and mpv's playlist cannot drift apart.
     pub(super) fn playable(&self, tracks: Vec<Track>) -> (Vec<Track>, Vec<LoadItem>) {
         tracks
             .into_iter()
@@ -139,7 +135,7 @@ impl App {
         }
     }
 
-    /// Appends to the app queue and mpv's playlist in step; returns how many.
+    /// Returns how many could be added.
     pub(super) fn append_playable(&mut self, tracks: Vec<Track>) -> usize {
         let (playable, items) = self.playable(tracks);
         let n = playable.len();
@@ -157,7 +153,6 @@ impl App {
         n
     }
 
-    /// Dropped when its load was superseded.
     pub(super) fn apply_playlist_page(&mut self, load_id: u64, tracks: Vec<Track>, last: bool) {
         let Some(l) = self.playlist_load.as_mut().filter(|l| l.id == load_id && l.landed) else {
             tracing::debug!(load_id, "dropping a page of a superseded playlist load");
@@ -175,14 +170,12 @@ impl App {
         }
     }
 
-    /// Forget the load (late pages are ignored) and stop the worker.
     fn cancel_playlist_load(&mut self) {
         if let Some(l) = self.playlist_load.take() {
             l.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
-    /// A replace also supersedes a playlist that is still loading.
     pub(super) fn issue_seq(&mut self, replaces: bool) -> u64 {
         if replaces {
             self.cancel_playlist_load();
@@ -195,7 +188,7 @@ impl App {
         self.queue_seq.supersede();
     }
 
-    /// Adds and reorders would land among tracks not yet arrived; says so and returns true.
+    /// True, with a message, while a playlist loads.
     pub(super) fn refuse_while_loading(&mut self) -> bool {
         let Some(l) = &self.playlist_load else { return false };
         let msg = if l.landed {
@@ -241,7 +234,6 @@ impl App {
         true
     }
 
-    /// Inserts after the current track without interrupting it.
     pub fn play_next_tracks(&mut self, tracks: Vec<Track>, confirm: Confirm) {
         let (playable, items) = self.playable(tracks);
         let n = playable.len();
@@ -262,7 +254,6 @@ impl App {
         self.queue.items.splice(index..index, playable);
         self.removed.clear();
         self.drop_visual(ListRef::Queue);
-        // inserting shifts later indices (see `failed_at`)
         self.failed_at = None;
         self.refilter(ListRef::Queue);
         self.select_queue_row(index);
@@ -327,7 +318,6 @@ impl App {
         }
     }
 
-    /// J/K, refused while filtered: the visible row would name a different slot.
     pub(super) fn move_queue(&mut self, dir: i32) {
         if self.random {
             self.transient("turn shuffle off to reorder".into());
@@ -478,10 +468,15 @@ impl App {
         if self.removed.len() == MAX_UNDO {
             self.removed.remove(0);
         }
-        self.removed.push(indices.iter().map(|&i| (i, self.queue.items[i].clone())).collect());
+        let mut next = indices.iter().peekable();
+        let (batch, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue.items)
+            .into_iter()
+            .enumerate()
+            .partition(|(i, _)| next.next_if_eq(&i).is_some());
+        self.queue.items = kept.into_iter().map(|(_, t)| t).collect();
+        self.removed.push(batch);
         // descending: each index is still valid when mpv gets to it
         for &i in indices.iter().rev() {
-            self.queue.items.remove(i);
             let _ = self.mpv.tx.send(MpvCmd::Remove(i));
         }
         self.failed_at = None;
@@ -491,7 +486,6 @@ impl App {
             .and_then(|&i| self.queue.filter.cursor_of(i))
             .or(self.queue.state.selected())
             .unwrap_or(0);
-        // the playing track was pulled out and nothing has replaced it yet
         let mut resume = None;
         if let Some(c) = self.current {
             let below = indices.iter().filter(|&&i| i < c).count();
@@ -515,7 +509,6 @@ impl App {
         }
         if let Some(idx) = resume {
             if idx < self.queue.items.len() {
-                // the cursor stays put; `o` jumps to the playing track
                 let _ = self.mpv.tx.send(MpvCmd::PlayIndex(idx));
                 self.current = Some(idx);
                 self.stopped = false;
@@ -585,13 +578,11 @@ impl App {
         }
     }
 
-    /// mpv has already advanced: `playlist-play-index` here would restart the next track.
     pub(super) fn consume_finished(&mut self, idx: usize) {
         if idx >= self.queue.items.len() {
             return;
         }
         self.removed.clear();
-        // the anchor stays on its track, or on the next one if that was it
         self.visual = self.visual.and_then(|v| {
             if v.list != ListRef::Queue {
                 return Some(v);
@@ -600,7 +591,6 @@ impl App {
             (self.queue.items.len() > 1)
                 .then(|| Visual { anchor: a.min(self.queue.items.len() - 2), ..v })
         });
-        // The cursor counts filtered rows: remember which item it is on.
         let sel_real = self.real_at(ListRef::Queue);
         self.queue.items.remove(idx);
         self.failed_at = None;
