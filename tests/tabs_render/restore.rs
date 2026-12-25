@@ -82,6 +82,50 @@ async fn playing_after_a_paused_restore_unpauses() {
 }
 
 #[tokio::test]
+async fn saved_position_follows_its_track_when_the_queue_changes_first() {
+    for (removed, seeks) in [(0, true), (1, false)] {
+        let (mut app, mut plex) = new_app_with_plex().await;
+        let (mpv_tx, mut mpv) = unbounded_channel();
+        app.mpv.tx = mpv_tx;
+        app.restore_queue(saved(&[1, 2, 3], Some(1), 42.0));
+        let (seq, saved) = last_sent(&mut plex, |cmd| match cmd {
+            PlexCmd::RestoreQueue { seq, saved } => Some((seq, saved)),
+            _ => None,
+        })
+        .expect("a restore request");
+        let tracks = (1..4).map(track).collect();
+        app.handle_msg(reply(seq, QueueOutcome::Restored { tracks, saved }));
+
+        app.remove_from_queue(removed);
+        app.handle_msg(Msg::Mpv(MpvEvent::FileLoaded));
+        let sent: Vec<MpvCmd> = std::iter::from_fn(|| mpv.try_recv().ok()).collect();
+        let sought = sent.iter().any(|c| matches!(c, MpvCmd::SeekAbs(_)));
+        assert_eq!(sought, seeks, "removed row {removed}: {sent:?}");
+    }
+}
+
+#[tokio::test]
+async fn another_copy_of_the_restored_track_plays_from_its_start() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    let (mpv_tx, mut mpv) = unbounded_channel();
+    app.mpv.tx = mpv_tx;
+    app.restore_queue(saved(&[1, 2, 1], Some(0), 42.0));
+    let (seq, saved) = last_sent(&mut plex, |cmd| match cmd {
+        PlexCmd::RestoreQueue { seq, saved } => Some((seq, saved)),
+        _ => None,
+    })
+    .expect("a restore request");
+    let tracks = vec![track(1), track(2)];
+    app.handle_msg(reply(seq, QueueOutcome::Restored { tracks, saved }));
+
+    app.play_queue_index(2);
+    app.handle_msg(Msg::Mpv(MpvEvent::EndFile { reason: "stop".into() }));
+    app.handle_msg(Msg::Mpv(MpvEvent::FileLoaded));
+    let sent: Vec<MpvCmd> = std::iter::from_fn(|| mpv.try_recv().ok()).collect();
+    assert!(!sent.iter().any(|c| matches!(c, MpvCmd::SeekAbs(_))), "{sent:?}");
+}
+
+#[tokio::test]
 async fn missing_playing_track_hands_over_from_its_start() {
     let (mut app, mut plex) = new_app_with_plex().await;
     let sent = restore(&mut app, &mut plex, saved(&[1, 9, 2], Some(1), 42.0), &[1, 2]);

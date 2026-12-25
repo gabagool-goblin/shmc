@@ -59,8 +59,8 @@ pub fn remove(path: &Path) {
 pub(super) struct Restore {
     /// While set, an empty queue at quit keeps the file.
     pub(super) unapplied: bool,
-    /// Queue index and position, applied once that entry loads.
-    pub(super) seek: Option<(usize, f64)>,
+    /// Rating key and position, applied if that track is the first to load.
+    pub(super) seek: Option<(String, f64)>,
 }
 
 const AUTOSAVE_EVERY: Duration = Duration::from_secs(30);
@@ -149,7 +149,6 @@ impl App {
         }
     }
 
-    /// At most every `AUTOSAVE_EVERY`, and only when the queue or position changed.
     pub fn autosave_queue(&mut self, path: &Path, now: Instant) {
         let Some(due) = self.autosave.due else {
             self.autosave.due = Some(now + AUTOSAVE_EVERY);
@@ -236,7 +235,8 @@ impl App {
                 self.start_queue_index(c);
                 self.paused = true;
                 self.position = position;
-                self.restore.seek = (position > 0.0).then_some((c, position));
+                self.restore.seek =
+                    (position > 0.0).then(|| (self.queue.items[c].rating_key.clone(), position));
             }
             None => {
                 self.stopped = true;
@@ -251,8 +251,8 @@ impl App {
     }
 
     pub(super) fn seek_restored(&mut self) {
-        let Some((idx, position)) = self.restore.seek.take() else { return };
-        if self.current == Some(idx) {
+        let Some((key, position)) = self.restore.seek.take() else { return };
+        if self.current_track().is_some_and(|t| t.rating_key == key) {
             let _ = self.mpv.tx.send(MpvCmd::SeekAbs(position));
         }
     }
