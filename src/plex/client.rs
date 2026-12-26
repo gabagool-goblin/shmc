@@ -228,6 +228,10 @@ pub(super) fn playlist_reply(c: MediaContainer) -> Result<(String, Option<usize>
     Ok((id, p.leaf_count.map(|n| n as usize)))
 }
 
+pub(super) fn edit_refused(status: reqwest::StatusCode) -> String {
+    format!("Plex refused the playlist change (HTTP {status}); this account may not be allowed to edit playlists")
+}
+
 fn stopped(
     name: &str,
     id: Option<String>,
@@ -418,12 +422,13 @@ impl PlexClient {
 
     /// Never retried: a second POST could create a second playlist.
     async fn write_xml(&self, method: reqwest::Method, url: Url) -> Result<MediaContainer> {
-        let resp = self.write_request(method, &url, None).await?;
+        let resp = self.write_request(method.clone(), &url, None).await?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            bail!(
-                "Plex refused to create the playlist (HTTP {status}); this account may not be allowed to create playlists"
-            );
+            if method == reqwest::Method::POST {
+                bail!("Plex refused to create the playlist (HTTP {status}); this account may not be allowed to create playlists");
+            }
+            bail!(edit_refused(status));
         }
         if !status.is_success() {
             if let Some(msg) = redirect_error(&resp) {
