@@ -19,6 +19,7 @@ All notable changes to shmc are documented here. The format follows
 - shmc no longer stays open when mpv exits while a queue is loading.
 - Saving a playlist works when the server redirects http to https. Before, shmc could say it was saved and add its tracks to a different playlist.
 - Large playlists load over a slow connection instead of stopping after 15 seconds, and a reply that breaks off partway is asked for again.
+- A saved queue of more than 300 tracks is restored even when some of them are gone from the library.
 - `-log-file`, `--include` and `--` in `mpv.extra_args` can no longer make mpv write the Plex token to a log.
 
 ## 0.5.0 — 2026-12-13
