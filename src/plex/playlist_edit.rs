@@ -1,6 +1,6 @@
 //! Changes to an existing playlist: add, remove, put back, rename and delete.
 
-use super::client::{redirect_error, NotFound, PlexClient, SAVE_CHUNK};
+use super::client::{edit_refused, redirect_error, NotFound, PlexClient, SAVE_CHUNK};
 use anyhow::{bail, Result};
 use url::Url;
 
@@ -126,9 +126,7 @@ impl PlexClient {
         let resp = self.write_request(method, &url, None).await?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            bail!(
-                "Plex refused the playlist change (HTTP {status}); this account may not be allowed to edit playlists"
-            );
+            bail!(edit_refused(status));
         }
         if status == reqwest::StatusCode::NOT_FOUND {
             return Err(NotFound(crate::redact::escape_field(url.path()).to_string()).into());
