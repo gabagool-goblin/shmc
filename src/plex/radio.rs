@@ -59,12 +59,11 @@ pub(crate) fn station_of(p: WirePlaylist) -> Option<Station> {
     Some(Station { key: p.key?, title: p.title.unwrap_or_default() })
 }
 
-/// The first station an artist lists.
 pub fn station_from(c: MediaContainer) -> Option<Station> {
     c.directories.into_iter().find_map(|d| d.stations?.stations.into_iter().find_map(station_of))
 }
 
-/// The play queue's id and its tracks in order, each with its `playQueueItemID`.
+/// The play queue's id and its tracks, each with its `playQueueItemID`.
 pub fn play_queue_from(c: MediaContainer) -> (Option<String>, Vec<(Track, String)>) {
     let tracks = c
         .tracks
@@ -94,7 +93,6 @@ pub fn track_station_key(track_key: &str) -> Result<String> {
 }
 
 impl PlexClient {
-    /// The artist's radio station, when Plex lists one.
     pub async fn artist_station(&self, key: &str) -> Result<Option<Station>> {
         let c = self.get_xml(&format!("/library/metadata/{key}?includeStations=1")).await?;
         Ok(station_from(c))
@@ -126,6 +124,10 @@ impl PlexClient {
             url.query_pairs_mut().append_pair("center", last).append_pair("window", "200");
             let c = match self.play_queue_xml(reqwest::Method::GET, &url, client_id).await {
                 Ok(c) => c,
+                Err(e) if e.is::<PlayQueueGone>() => {
+                    tracing::debug!("a newer play queue replaced this one");
+                    break;
+                }
                 Err(e) => {
                     tracing::warn!("reading the play queue: {e:#}");
                     break;
@@ -211,13 +213,7 @@ impl PlexClient {
         url: &url::Url,
         client_id: &str,
     ) -> Result<MediaContainer> {
-        tracing::debug!(url = %crate::redact::escape_field(url.as_str()), %method, "plex play queue");
-        let resp = self
-            .request(method, url.as_str(), "application/xml")
-            .header("X-Plex-Client-Identifier", client_id)
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("request failed: {}", e.without_url()))?;
+        let resp = self.write_request(method, url, Some(client_id)).await?;
         let status = resp.status();
         if !status.is_success() {
             if let Some(msg) = redirect_error(&resp) {
@@ -262,8 +258,7 @@ mod tests {
         url.query_pairs().find(|(k, _)| k == name).unwrap().1.into_owned()
     }
 
-    /// A server whose queue starts at 5 tracks and grows by 5 per centred read,
-    /// up to `cap`.
+    /// The queue starts at 5 tracks and grows by 5 per centred read, up to `cap`.
     async fn server(cap: usize) -> (String, Seen, Seen) {
         serve_full(move |line| {
             if line.starts_with("POST ") {

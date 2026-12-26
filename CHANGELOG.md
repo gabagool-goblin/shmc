@@ -17,6 +17,7 @@ All notable changes to shmc are documented here. The format follows
 - Removing a large selection from a long queue no longer freezes shmc for a second or more.
 - Filtering a long list is faster, and finds Korean titles stored as separate letters.
 - shmc no longer stays open when mpv exits while a queue is loading.
+- Saving a playlist works when the server redirects http to https. Before, shmc could say it was saved and add its tracks to a different playlist.
 - `-log-file`, `--include` and `--` in `mpv.extra_args` can no longer make mpv write the Plex token to a log.
 
 ## 0.5.0 — 2026-12-13
