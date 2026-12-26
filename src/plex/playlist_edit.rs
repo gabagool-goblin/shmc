@@ -123,7 +123,7 @@ struct Appended {
 impl PlexClient {
     /// A 404 is a [`NotFound`].
     async fn write_status(&self, method: reqwest::Method, url: Url) -> Result<()> {
-        let resp = self.write_request(method, &url).await?;
+        let resp = self.write_request(method, &url, None).await?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             bail!(
@@ -142,8 +142,7 @@ impl PlexClient {
         Ok(())
     }
 
-    /// Plex drops a track the playlist already has without an error, so the
-    /// playlist's `leafCount` before and after says what was added.
+    /// Plex drops a track the playlist already has without an error.
     pub async fn add_to_playlist(&self, id: &str, keys: &[String]) -> AddOutcome {
         self.append_unique(id, keys, SAVE_CHUNK).await.outcome
     }

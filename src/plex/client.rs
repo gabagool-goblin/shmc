@@ -56,7 +56,6 @@ pub(crate) struct PageWalk {
 }
 
 impl PageWalk {
-    /// The items to keep from a page fetched when `size` were asked for.
     pub fn accept<T>(
         &mut self,
         page: Vec<T>,
@@ -104,7 +103,6 @@ pub const PLAYLIST_PAGE_SIZE: usize = 2500;
 /// Backstop for `get_all_paged` against a server that never runs out of items.
 pub(crate) const MAX_PAGES: usize = 2000;
 
-/// reqwest's default limit lives in `Policy::limited`; a custom policy keeps it.
 const MAX_REDIRECTS: usize = 10;
 
 /// reqwest keeps `X-Plex-Token` on a redirect to another host, so only same-origin ones follow.
@@ -122,14 +120,27 @@ fn may_follow(previous: &Url, next: &Url) -> bool {
         && (next_port == previous_port || next_port == Some(443))
 }
 
-/// Names where a stopped redirect pointed. Origin only: a proxy can echo the
-/// query string, token included, in `Location`.
+fn location(resp: &reqwest::Response) -> Option<Url> {
+    let location = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+    resp.url().join(location).ok()
+}
+
+/// Where to send a write again. Not on a 303, which asks for a GET.
+fn redirected_write(resp: &reqwest::Response) -> Option<Url> {
+    use reqwest::StatusCode as S;
+    let resend = [S::MOVED_PERMANENTLY, S::FOUND, S::TEMPORARY_REDIRECT, S::PERMANENT_REDIRECT];
+    if !resend.contains(&resp.status()) {
+        return None;
+    }
+    location(resp).filter(|next| may_follow(resp.url(), next))
+}
+
+/// Names only the origin: a proxy can echo the query string, token included, in `Location`.
 pub(super) fn redirect_error(resp: &reqwest::Response) -> Option<String> {
     if !resp.status().is_redirection() {
         return None;
     }
-    let location = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
-    let next = resp.url().join(location).ok()?;
+    let next = location(resp)?;
     if may_follow(resp.url(), &next) {
         return None;
     }
@@ -158,7 +169,6 @@ pub(super) const MAX_XML_BYTES: u64 = 32 * 1024 * 1024;
 /// Ceiling for an image download; a cover is a few hundred kilobytes.
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 
-/// The response body, or an error once it is known to exceed `max_bytes`.
 pub(super) async fn read_capped(
     mut resp: reqwest::Response,
     max_bytes: u64,
@@ -219,6 +229,8 @@ fn stopped(
 #[derive(Clone)]
 pub struct PlexClient {
     http: reqwest::Client,
+    /// Follows no redirects; `write_request` does.
+    writes: reqwest::Client,
     base: String,
     token: String,
 }
@@ -237,12 +249,16 @@ impl std::error::Error for NotFound {}
 
 impl PlexClient {
     pub fn new(base: &str, token: &str) -> Self {
-        Self {
-            http: reqwest::Client::builder()
+        let http = |redirects| {
+            reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(15))
-                .redirect(redirect_policy())
+                .redirect(redirects)
                 .build()
-                .expect("reqwest client"),
+                .expect("reqwest client")
+        };
+        Self {
+            http: http(redirect_policy()),
+            writes: http(reqwest::redirect::Policy::none()),
             base: base.trim_end_matches('/').to_string(),
             token: token.to_string(),
         }
@@ -280,15 +296,21 @@ impl PlexClient {
         url: &str,
         accept: &str,
     ) -> reqwest::RequestBuilder {
-        self.http
-            .request(method, url)
+        self.with_headers(self.http.request(method, url), accept)
+    }
+
+    fn with_headers(
+        &self,
+        request: reqwest::RequestBuilder,
+        accept: &str,
+    ) -> reqwest::RequestBuilder {
+        request
             .header("X-Plex-Token", &self.token)
             .header("X-Plex-Product", PRODUCT)
             .header("X-Plex-Version", env!("CARGO_PKG_VERSION"))
             .header("Accept", accept)
     }
 
-    /// GET with auth headers, retried on transport errors.
     async fn send(&self, url: &str, accept: &str, max_bytes: u64) -> Result<Vec<u8>> {
         let mut attempt = 0u32;
         loop {
@@ -336,26 +358,47 @@ impl PlexClient {
         }
     }
 
+    /// Keeps the method on a redirect: reqwest turns a redirected POST into a GET.
     pub(super) async fn write_request(
         &self,
         method: reqwest::Method,
         url: &Url,
+        client_id: Option<&str>,
     ) -> Result<reqwest::Response> {
-        tracing::debug!(
-            url = %crate::redact::escape_field(url.as_str()),
-            %method,
-            "plex write"
-        );
-        self.request(method, url.as_str(), "application/xml")
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("request failed: {}", e.without_url()))
+        let (user, password) = (url.username(), url.password());
+        let mut url = url.clone();
+        let mut redirects = 0;
+        loop {
+            tracing::debug!(
+                url = %crate::redact::escape_field(url.as_str()),
+                %method,
+                "plex write"
+            );
+            let request = self.writes.request(method.clone(), url);
+            let mut request = self.with_headers(request, "application/xml");
+            if let Some(id) = client_id {
+                request = request.header("X-Plex-Client-Identifier", id);
+            }
+            let resp = request
+                .send()
+                .await
+                .map_err(|e| anyhow::anyhow!("request failed: {}", e.without_url()))?;
+            match redirected_write(&resp) {
+                Some(mut next) if redirects < MAX_REDIRECTS => {
+                    // reqwest takes the login out of the URL it reports
+                    let _ = next.set_username(user);
+                    let _ = next.set_password(password);
+                    url = next;
+                }
+                _ => return Ok(resp),
+            }
+            redirects += 1;
+        }
     }
 
-    /// The same headers as a read. Never retried: a second POST could create a
-    /// second playlist.
+    /// Never retried: a second POST could create a second playlist.
     async fn write_xml(&self, method: reqwest::Method, url: Url) -> Result<MediaContainer> {
-        let resp = self.write_request(method, &url).await?;
+        let resp = self.write_request(method, &url, None).await?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             bail!(
@@ -379,7 +422,7 @@ impl PlexClient {
             .append_pair("key", rating_key)
             .append_pair("identifier", "com.plexapp.plugins.library")
             .append_pair("rating", &rating.map_or(-1, i32::from).to_string());
-        let resp = self.write_request(reqwest::Method::PUT, &url).await?;
+        let resp = self.write_request(reqwest::Method::PUT, &url, None).await?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             bail!("Plex refused the rating (HTTP {status})");
@@ -434,9 +477,7 @@ impl PlexClient {
         Ok(())
     }
 
-    /// Saves `keys` as a new audio playlist unless the name is taken in any
-    /// case; never touches an existing one and never deletes, even when a later
-    /// request fails.
+    /// Never touches an existing playlist and never deletes, even when a later request fails.
     pub async fn save_playlist(&self, name: &str, keys: &[String]) -> SaveOutcome {
         self.save_playlist_chunked(name, keys, SAVE_CHUNK).await
     }
@@ -550,8 +591,7 @@ impl PlexClient {
             .collect())
     }
 
-    /// Every item of a listing, paged with `Container-Start`/`-Size`. `key`
-    /// spots a repeated page.
+    /// `key` spots a repeated page.
     pub(crate) async fn get_all_paged<T>(
         &self,
         path: &str,
@@ -673,7 +713,6 @@ impl PlexClient {
         .await
     }
 
-    /// One page of playlist items for the hover preview.
     pub async fn playlist_items_page(
         &self,
         rating_key: &str,
@@ -729,8 +768,7 @@ impl PlexClient {
             .context("Plex did not report its machine identifier")
     }
 
-    /// Machine id and version, for `shmc config --check`.
-    /// One try, timed out fast: on a dead kept-alive connection a request hangs.
+    /// On a dead kept-alive connection a request hangs until it times out.
     pub async fn ping(&self) -> bool {
         let Ok(url) = self.url_for("/identity") else { return false };
         self.request(reqwest::Method::GET, url.as_str(), "application/xml")
@@ -740,6 +778,7 @@ impl PlexClient {
             .is_ok_and(|resp| resp.status().is_success())
     }
 
+    /// Machine id and version.
     pub async fn identity(&self) -> Result<(String, String)> {
         let id = self.identity_raw().await?;
         Ok((
@@ -842,8 +881,7 @@ pub(crate) mod testing {
         )
     }
 
-    /// A fake PMS: `page(start, size, request_line)` returns the body (`None`
-    /// is a 500). Returns the base URL and the request lines seen.
+    /// `page(start, size, request_line)` returns the body; `None` is a 500.
     pub(crate) async fn serve_pages(
         page: impl Fn(usize, usize, &str) -> Option<String> + Send + 'static,
     ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
@@ -884,9 +922,20 @@ pub(crate) mod testing {
 
     pub(crate) type Seen = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 
-    /// `serve`, also keeping each whole request (headers included).
+    /// The base URL, the request lines and the whole requests.
     pub(crate) async fn serve_full(
         reply: impl Fn(&str) -> (u16, String) + Send + 'static,
+    ) -> (String, Seen, Seen) {
+        serve_with_headers(move |line| {
+            let (status, body) = reply(line);
+            (status, String::new(), body)
+        })
+        .await
+    }
+
+    /// `reply` returns the status, extra header lines and the body.
+    pub(crate) async fn serve_with_headers(
+        reply: impl Fn(&str) -> (u16, String, String) + Send + 'static,
     ) -> (String, Seen, Seen) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -904,9 +953,9 @@ pub(crate) mod testing {
                 let line = req.lines().next().unwrap_or("").to_string();
                 log.lock().unwrap().push(line.clone());
                 full_log.lock().unwrap().push(req);
-                let (status, body) = reply(&line);
+                let (status, headers, body) = reply(&line);
                 let resp = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status} X\r\n{headers}Content-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = sock.write_all(resp.as_bytes()).await;
@@ -1124,7 +1173,6 @@ mod url_for_tests {
 
     #[tokio::test]
     async fn total_size_ends_the_loop() {
-        // Full pages forever, but the total says 700.
         let (base, log) =
             serve_pages(|start, size, _| Some(dirs_xml(start, start + size, Some(700)))).await;
         assert_eq!(artist_titles(&base).await.unwrap().len(), 1000);
@@ -1181,10 +1229,34 @@ mod save_tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// A fake PMS answering `reply(request_line)` with a status and body.
     async fn serve(reply: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, Seen) {
         let (base, seen, _) = serve_full(reply).await;
         (base, seen)
+    }
+
+    /// Answers a path outside `/proxied` with a 301 to the same path inside it.
+    async fn serve_redirecting(
+        reply: impl Fn(&str) -> (u16, String) + Send + 'static,
+    ) -> (String, Seen, Seen) {
+        super::testing::serve_with_headers(move |line| {
+            let path = line.split(' ').nth(1).unwrap();
+            if path.starts_with("/proxied/") {
+                let (status, body) = reply(line);
+                return (status, String::new(), body);
+            }
+            (301, format!("Location: /proxied{path}\r\n"), String::new())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_redirected_write_keeps_the_login_in_the_server_address() {
+        let (base, _, full) = serve_redirecting(|_| (200, String::new())).await;
+        let base = base.replace("http://", "http://me:fakepass@");
+        PlexClient::new(&base, "faketoken-rate").rate("42", Some(8)).await.unwrap();
+        let full = full.lock().unwrap();
+        assert_eq!(full.len(), 2);
+        assert!(full.iter().all(|r| r.to_lowercase().contains("authorization: basic")), "{full:?}");
     }
 
     fn param(line: &str, name: &str) -> Option<String> {
@@ -1206,13 +1278,11 @@ mod save_tests {
         )
     }
 
-    /// A server that accepts writes, with `existing` playlists and `fail` as
-    /// the status for appends.
     async fn server(existing: &str, fail_append: u16) -> (String, Seen) {
         let existing = existing.to_string();
         let leaves = Mutex::new(0usize);
         serve(move |line| {
-            // key 404 plays a track removed from the library: Plex drops it
+            // key 404 is a track removed from the library
             let n = || uri_keys(line).iter().filter(|k| *k != "404").count();
             if line.starts_with("GET /identity") {
                 (200, "<MediaContainer machineIdentifier=\"m1\"/>".into())
@@ -1327,6 +1397,37 @@ mod save_tests {
         let SaveOutcome::Partial { saved, total, .. } = outcome else { panic!("{outcome:?}") };
         assert_eq!((saved, total), (4, 5));
         assert_eq!(writes(&seen).len(), 3, "every chunk is still sent");
+    }
+
+    #[tokio::test]
+    async fn a_redirected_create_is_sent_again_as_a_create() {
+        let leaves = Mutex::new(0);
+        let (base, seen, _) = serve_redirecting(move |line| {
+            let mut leaves = leaves.lock().unwrap();
+            if line.starts_with("GET /proxied/identity") {
+                (200, "<MediaContainer machineIdentifier=\"m1\"/>".into())
+            } else if line.starts_with("GET /proxied/playlists") {
+                let other = "<Playlist ratingKey=\"5\" title=\"Other\" playlistType=\"audio\" leafCount=\"300\"/>";
+                (200, format!("<MediaContainer>{other}</MediaContainer>"))
+            } else {
+                *leaves += uri_keys(line).len();
+                (200, playlist(*leaves))
+            }
+        })
+        .await;
+        let outcome = PlexClient::new(&base, "faketoken-save")
+            .save_playlist_chunked("Mix", &keys(&["1", "2", "3"]), 2)
+            .await;
+        assert_eq!(
+            outcome,
+            SaveOutcome::Saved { name: "Mix".into(), count: 3, repeats_skipped: 0 }
+        );
+        let sent: Vec<String> = writes(&seen)
+            .iter()
+            .filter(|l| l.contains(" /proxied/"))
+            .map(|l| l.split('?').next().unwrap().to_string())
+            .collect();
+        assert_eq!(sent, ["POST /proxied/playlists", "PUT /proxied/playlists/77/items"]);
     }
 
     #[tokio::test]
