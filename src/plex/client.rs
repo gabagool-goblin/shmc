@@ -21,6 +21,21 @@ const MULTI_KEY_BATCH: usize = 300;
 
 const PING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// The longest wait for a write, or for more of a read.
+const QUIET_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Writes are not retried, so they must not reuse a connection that may have died.
+const WRITE_IDLE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A 4 MB page at 300 kbit/s.
+const READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// A body cut short is worth asking for again; one that timed out is not.
+fn retryable(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>()
+        .is_some_and(|e| !(e.is_timeout() && (e.is_body() || e.is_decode())))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SaveOutcome {
     Saved {
@@ -249,16 +264,23 @@ impl std::error::Error for NotFound {}
 
 impl PlexClient {
     pub fn new(base: &str, token: &str) -> Self {
-        let http = |redirects| {
-            reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(15))
-                .redirect(redirects)
-                .build()
-                .expect("reqwest client")
-        };
+        Self::with_quiet_limit(base, token, QUIET_LIMIT)
+    }
+
+    fn with_quiet_limit(base: &str, token: &str, quiet: std::time::Duration) -> Self {
         Self {
-            http: http(redirect_policy()),
-            writes: http(reqwest::redirect::Policy::none()),
+            http: reqwest::Client::builder()
+                .read_timeout(quiet)
+                .timeout(READ_LIMIT)
+                .redirect(redirect_policy())
+                .build()
+                .expect("reqwest client"),
+            writes: reqwest::Client::builder()
+                .timeout(quiet)
+                .pool_idle_timeout(WRITE_IDLE)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("reqwest client"),
             base: base.trim_end_matches('/').to_string(),
             token: token.to_string(),
         }
@@ -312,50 +334,48 @@ impl PlexClient {
     }
 
     async fn send(&self, url: &str, accept: &str, max_bytes: u64) -> Result<Vec<u8>> {
-        let mut attempt = 0u32;
+        let mut attempt = 1u32;
         loop {
-            attempt += 1;
             // Server-supplied paths: escaped so a newline cannot forge a log line.
             tracing::debug!(
                 url = %crate::redact::escape_field(url),
                 attempt,
                 "plex GET"
             );
-            let resp = self.request(reqwest::Method::GET, url, accept).send().await;
-            match resp {
-                Ok(resp) => {
-                    let status = resp.status();
-                    if status == reqwest::StatusCode::UNAUTHORIZED
-                        || status == reqwest::StatusCode::FORBIDDEN
-                    {
-                        bail!("Plex rejected the token (HTTP {status}); check token in the config");
-                    }
-                    if !status.is_success() {
-                        if let Some(msg) = redirect_error(&resp) {
-                            bail!(msg);
-                        }
-                        let url = crate::redact::escape_field(url);
-                        if status == reqwest::StatusCode::NOT_FOUND {
-                            return Err(NotFound(url.to_string()).into());
-                        }
-                        bail!("Plex returned HTTP {status} for {url}");
-                    }
-                    return read_capped(resp, max_bytes, url).await;
-                }
-                Err(e) if attempt < 3 => {
-                    tracing::warn!(
-                        url = %crate::redact::escape_field(url),
-                        attempt,
-                        "transport error, retrying: {e}"
-                    );
-                    tokio::time::sleep(std::time::Duration::from_millis(300 * attempt as u64))
-                        .await;
-                }
-                Err(e) => {
-                    return Err(e).with_context(|| format!("GET {url}"));
-                }
+            match self.send_once(url, accept, max_bytes).await {
+                Err(e) if attempt < 3 && retryable(&e) => tracing::warn!(
+                    attempt,
+                    "transport error, retrying: {}",
+                    crate::redact::escape_field(&format!("{e:#}"))
+                ),
+                result => return result,
             }
+            tokio::time::sleep(std::time::Duration::from_millis(300 * attempt as u64)).await;
+            attempt += 1;
         }
+    }
+
+    async fn send_once(&self, url: &str, accept: &str, max_bytes: u64) -> Result<Vec<u8>> {
+        let resp = self
+            .request(reqwest::Method::GET, url, accept)
+            .send()
+            .await
+            .with_context(|| format!("GET {url}"))?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            bail!("Plex rejected the token (HTTP {status}); check token in the config");
+        }
+        if !status.is_success() {
+            if let Some(msg) = redirect_error(&resp) {
+                bail!(msg);
+            }
+            let url = crate::redact::escape_field(url);
+            if status == reqwest::StatusCode::NOT_FOUND {
+                return Err(NotFound(url.to_string()).into());
+            }
+            bail!("Plex returned HTTP {status} for {url}");
+        }
+        read_capped(resp, max_bytes, url).await
     }
 
     /// Keeps the method on a redirect: reqwest turns a redirected POST into a GET.
@@ -1021,6 +1041,59 @@ mod url_for_tests {
         let text = format!("{err:#}");
         assert!(text.contains("other.example"), "{text}");
         assert!(!text.contains("faketoken123") && !text.contains("X-Plex-Token"), "{text}");
+    }
+
+    /// Sends each reply's chunks `gap` apart, under a length of `length` bytes.
+    async fn serve_chunks(
+        gap: std::time::Duration,
+        reply: impl Fn(usize) -> (usize, Vec<String>) + Send + 'static,
+    ) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut n = 0;
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let _ = sock.read(&mut [0u8; 4096]).await;
+                let (length, chunks) = reply(n);
+                n += 1;
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = sock.write_all(head.as_bytes()).await;
+                for chunk in chunks {
+                    let _ = sock.write_all(chunk.as_bytes()).await;
+                    tokio::time::sleep(gap).await;
+                }
+            }
+        });
+        base
+    }
+
+    #[tokio::test]
+    async fn a_slow_page_loads_while_data_keeps_arriving() {
+        let quiet = std::time::Duration::from_millis(400);
+        let body = playlist_xml(0, 50, None, |i| i.to_string());
+        let base = serve_chunks(quiet / 8, move |_| {
+            let chunks = body.as_bytes().chunks(body.len() / 16 + 1);
+            (body.len(), chunks.map(|c| String::from_utf8(c.to_vec()).unwrap()).collect())
+        })
+        .await;
+        let client = PlexClient::with_quiet_limit(&base, "faketoken-slow", quiet);
+        assert_eq!(client.playlist_page("9", 0, 50).await.unwrap().tracks.len(), 50);
+    }
+
+    #[tokio::test]
+    async fn a_reply_cut_short_is_asked_for_again() {
+        let body = playlist_xml(0, 50, None, |i| i.to_string());
+        let base = serve_chunks(std::time::Duration::ZERO, move |n| {
+            let sent = if n == 0 { &body[..body.len() / 2] } else { &body[..] };
+            (body.len(), vec![sent.to_string()])
+        })
+        .await;
+        let client = PlexClient::new(&base, "faketoken-cut");
+        assert_eq!(client.playlist_page("9", 0, 50).await.unwrap().tracks.len(), 50);
     }
 
     fn dirs_xml(from: usize, to: usize, total: Option<usize>) -> String {
