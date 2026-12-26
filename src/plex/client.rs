@@ -694,14 +694,21 @@ impl PlexClient {
         c.tracks.into_iter().next().map(|t| t.into_track()).context("no track found")
     }
 
-    /// Missing keys are skipped.
+    /// Missing keys are skipped; an error when Plex has none of them.
     pub async fn tracks_by_keys(&self, keys: &[String]) -> Result<Vec<Track>> {
         let mut tracks = Vec::with_capacity(keys.len());
+        let mut missing = None;
         for batch in keys.chunks(MULTI_KEY_BATCH) {
-            let c = self.get_xml(&format!("/library/metadata/{}", batch.join(","))).await?;
-            tracks.extend(c.into_tracks());
+            match self.get_xml(&format!("/library/metadata/{}", batch.join(","))).await {
+                Ok(c) => tracks.extend(c.into_tracks()),
+                Err(e) if e.is::<NotFound>() => missing = Some(e),
+                Err(e) => return Err(e),
+            }
         }
-        Ok(tracks)
+        match missing {
+            Some(e) if tracks.is_empty() => Err(e),
+            _ => Ok(tracks),
+        }
     }
 
     pub async fn artist(&self, rating_key: &str) -> Result<Artist> {
@@ -856,6 +863,9 @@ mod tests {
     async fn tracks_by_keys_asks_in_batches() {
         let (base, seen, _) = testing::serve_full(|line| {
             let keys = line.split(' ').nth(1).unwrap().trim_start_matches("/library/metadata/");
+            if keys.starts_with("gone") {
+                return (404, String::new());
+            }
             let tracks: String = keys
                 .split(',')
                 .map(|k| {
@@ -874,6 +884,12 @@ mod tests {
         let got: Vec<String> = tracks.into_iter().map(|t| t.rating_key).collect();
         assert_eq!(got, keys);
         assert_eq!(seen.lock().unwrap().len(), 2);
+
+        let gone: Vec<String> = (0..MULTI_KEY_BATCH).map(|k| format!("gone{k}")).collect();
+        assert!(client.tracks_by_keys(&gone).await.is_err());
+        let some_gone = [gone, keys].concat();
+        let tracks = client.tracks_by_keys(&some_gone).await.unwrap();
+        assert_eq!(tracks.len(), MULTI_KEY_BATCH + 1);
     }
 }
 
