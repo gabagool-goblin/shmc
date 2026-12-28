@@ -164,6 +164,24 @@ async fn burst_to_the_end_of_the_queue_resumes_at_the_first_failure() {
 }
 
 #[tokio::test]
+async fn a_drop_on_the_second_to_last_track_resumes_too() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    app.queue.items = (0..10).map(track).collect();
+    app.current = Some(8);
+    app.stopped = false;
+    app.handle_msg(end_file_error());
+    app.handle_msg(playlist_pos(9));
+    app.handle_msg(end_file_error());
+    app.handle_msg(Msg::Mpv(MpvEvent::Property {
+        name: "playlist-pos".into(),
+        value: Some((-1).into()),
+    }));
+
+    answer_check(&mut app, &mut plex, true);
+    assert_eq!(app.current, Some(8));
+}
+
+#[tokio::test]
 async fn the_sleep_timer_cancels_a_resume() {
     let (mut app, mut plex, mut mpv) = stopped_by_failures().await;
     run_cmd(&mut app, "sleep 30");
