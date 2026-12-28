@@ -1,7 +1,8 @@
 //! Changes to an existing playlist: add, remove, put back, rename and delete.
 
-use super::client::{edit_refused, redirect_error, NoReply, NotFound, PlexClient, SAVE_CHUNK};
+use super::http::{redirect_error, NoReply, NotFound, PlexClient};
 use super::models::Playlist;
+use super::playlist_save::{edit_refused, SAVE_CHUNK};
 use anyhow::{bail, Result};
 use std::collections::HashMap;
 use url::Url;
@@ -381,7 +382,7 @@ impl PlexClient {
 
 #[cfg(test)]
 mod tests {
-    use super::super::client::testing::{serve_full, Seen};
+    use super::super::testing::{serve_full, Seen};
     use super::*;
     use std::sync::{Arc, Mutex};
 

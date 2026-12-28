@@ -1,6 +1,6 @@
 //! Plex radio: artist and track stations and the play queues built from them.
 
-use super::client::{parse_xml, read_capped, redirect_error, PlexClient, MAX_XML_BYTES};
+use super::http::{parse_xml, read_capped, redirect_error, PlexClient, MAX_XML_BYTES};
 use super::models::{MediaContainer, Track, WirePlaylist};
 use anyhow::{bail, Context, Result};
 use std::collections::HashSet;
@@ -231,7 +231,7 @@ impl PlexClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plex::client::testing::{serve_full, Seen};
+    use crate::plex::testing::{serve_full, Seen};
 
     fn queue_xml(n: usize) -> String {
         let tracks: String = (1..=n)

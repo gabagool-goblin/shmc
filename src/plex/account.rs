@@ -1,6 +1,6 @@
 //! Sign-in through plex.tv for setup: a code for plex.tv/link, then the account's servers.
 
-use super::client::{read_capped, MAX_XML_BYTES, PRODUCT};
+use super::http::{read_capped, MAX_XML_BYTES, PRODUCT};
 use super::PlexClient;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -275,7 +275,7 @@ impl<T> Drop for AbortOnDrop<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plex::client::testing::serve_full;
+    use crate::plex::testing::serve_full;
 
     const PIN: &str = r#"{"id":77,"code":"K7QZ","expiresIn":900,"authToken":null}"#;
 

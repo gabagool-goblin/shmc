@@ -1,6 +1,7 @@
 //! The release type of each album in a library section.
 
-use super::client::{PlexClient, LIST_PAGE_SIZE};
+use super::client::LIST_PAGE_SIZE;
+use super::http::PlexClient;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -99,7 +100,7 @@ impl PlexClient {
 
 #[cfg(test)]
 mod tests {
-    use super::super::client::testing::serve_pages;
+    use super::super::testing::serve_pages;
     use super::*;
 
     #[test]
