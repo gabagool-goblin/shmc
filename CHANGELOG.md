@@ -39,6 +39,7 @@ All notable changes to shmc are documented here. The format follows
 - A change to `ui.album_sort` reorders the open artist's albums at once.
 - Holding `D` no longer clears the queue without an answer.
 - With consume on, a track picked just as another ends stays in the queue.
+- After a skip with consume on, shmc no longer shows the wrong track as playing, and radio no longer runs out of tracks.
 
 ## 0.5.0 — 2026-12-13
 

@@ -26,6 +26,10 @@ impl PosGuard {
     pub(super) fn reorder(expected: usize) -> Self {
         Self { expected, ignores: 0, max_ignores: None, until: Instant::now() + POS_GUARD_TTL }
     }
+
+    pub(super) fn expired(&self) -> bool {
+        Instant::now() >= self.until
+    }
 }
 
 impl App {

@@ -295,7 +295,6 @@ impl App {
         self.radio = Some(ActiveRadio { name, queue, asked: None, failed_at: None, added });
     }
 
-    /// Radio plays in its own order.
     pub(super) fn refuse_shuffle_in_radio(&mut self) -> bool {
         if self.radio.is_none() {
             return false;
@@ -309,14 +308,14 @@ impl App {
         Some((c, self.queue.items.get(c)?.rating_key.clone()))
     }
 
-    /// Runs after every message; reads more tracks when the queue nears its end.
+    /// Runs after every message.
     pub(super) fn follow_radio(&mut self) {
         let Some(radio) = self.radio.as_ref() else { return };
         let Some(playing) = self.playing_track() else { return };
         let ahead = self.queue.items.len().saturating_sub(playing.0 + 1);
         let in_flight = radio.asked.is_some_and(|s| !self.queue_seq.settled(s));
         if self.stopped
-            || self.expect_pos.is_some()
+            || self.expect_pos.as_ref().is_some_and(|g| !g.expired())
             || ahead > NEAR_END
             || in_flight
             || radio.failed_at.as_ref() == Some(&playing)
