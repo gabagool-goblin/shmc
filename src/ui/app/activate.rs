@@ -81,7 +81,7 @@ impl App {
         let shown = self.playlists.tracks.items.len();
         let mut msg = format!("preview: {shown} of {total} tracks");
         if let Some(key) = self.keymap.first_key(KeyCtx::Playlists, &Act::Activate) {
-            msg.push_str(&format!("; {key} adds all"));
+            msg.push_str(&format!("; {key} plays all"));
         }
         self.transient(msg);
     }

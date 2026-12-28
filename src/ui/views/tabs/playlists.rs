@@ -86,9 +86,9 @@ pub(in crate::ui::views) fn draw_playlists_tab(f: &mut Frame, app: &mut App, are
         let msg = if app.playlists.list.items.is_empty() {
             "no playlists found".to_string()
         } else if app.ui.preview_tracks == 0 {
-            format!("preview off; {key} adds this playlist")
+            format!("preview off; {key} plays this playlist")
         } else {
-            format!("highlight a playlist to preview, {key} adds it")
+            format!("highlight a playlist to preview, {key} plays it")
         };
         placeholder(f, items_pane, &msg);
         return;
