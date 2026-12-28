@@ -142,15 +142,22 @@ async fn unwritable_script_is_blamed_instead_of_the_mpv_version() {
 }
 
 #[tokio::test]
-async fn a_save_that_turns_leveling_off_zeroes_the_published_gains() {
+async fn a_new_leveling_mode_drops_the_published_gains() {
     let (mut app, _plex, mut mpv) = leveled_app(Leveling::Track).await;
     let _appearance = super::reload::AppearanceGuard::new();
     app.queue.items[0].audio = analysed(-8.0);
     app.play_queue_index(0);
     assert_eq!(gains(&mut mpv), [("0".to_string(), -10.0)]);
 
+    app.handle_msg(super::reload::saved("[mpv]\nloudness_leveling = \"album\"\n", &[]));
+    let sent: Vec<MpvCmd> = std::iter::from_fn(|| mpv.try_recv().ok()).collect();
+    let reset = sent.iter().position(|c| matches!(c, MpvCmd::ResetGains { off: false }));
+    let gain = sent.iter().position(|c| matches!(c, MpvCmd::SetGain { .. }));
+    assert!(reset.is_some() && reset < gain, "{sent:?}");
+
     app.handle_msg(super::reload::saved("[mpv]\nloudness_leveling = \"off\"\n", &[]));
-    assert_eq!(gains(&mut mpv), [("0".to_string(), 0.0)]);
+    assert!(matches!(mpv.try_recv(), Ok(MpvCmd::ResetGains { off: true })));
+    assert!(gains(&mut mpv).is_empty());
 }
 
 #[tokio::test]

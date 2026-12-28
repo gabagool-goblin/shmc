@@ -14,6 +14,9 @@ mp.add_hook("on_load", 50, function(hook)
     if not part then
         return
     end
+    if mp.get_property_native("user-data/shmc/off") then
+        return
+    end
     local name = "user-data/shmc/gain/" .. part
     local function apply(gain)
         mp.set_property_number("file-local-options/volume-gain", gain)

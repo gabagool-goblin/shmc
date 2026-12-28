@@ -1003,6 +1003,27 @@ async fn leveling_script_keeps_the_next_files_gain_after_a_late_one() {
     handle.shutdown().await;
 }
 
+#[tokio::test]
+async fn leveling_turned_off_forgets_gains_and_does_not_wait() {
+    let _guard = MPV_TEST_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, mut events) = spawn_leveling().await;
+
+    handle.tx.send(MpvCmd::SetGain { part: "11".into(), db: -6.5 }).unwrap();
+    handle.tx.send(MpvCmd::ResetGains { off: true }).unwrap();
+    let sent = std::time::Instant::now();
+    handle.tx.send(MpvCmd::Play(vec![item(part_file(dir.path(), "11"))])).unwrap();
+    assert_eq!(gain_once_loaded(&handle, &mut events).await, 0.0);
+    assert!(sent.elapsed() < std::time::Duration::from_millis(900), "{:?}", sent.elapsed());
+
+    handle.tx.send(MpvCmd::ResetGains { off: false }).unwrap();
+    handle.tx.send(MpvCmd::SetGain { part: "11".into(), db: -2.0 }).unwrap();
+    handle.tx.send(MpvCmd::Play(vec![item(part_file(dir.path(), "11"))])).unwrap();
+    assert_eq!(gain_once_loaded(&handle, &mut events).await, -2.0);
+
+    handle.shutdown().await;
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn mpv_starts_with_the_large_block_cache_off() {

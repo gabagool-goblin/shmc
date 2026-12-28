@@ -37,12 +37,8 @@ impl App {
             return false;
         }
         self.set_leveling(mode, preamp_db);
-        let published = std::mem::take(&mut self.leveling.published);
-        if mode == Leveling::Off {
-            for part in published {
-                let _ = self.mpv.tx.send(MpvCmd::SetGain { part, db: 0.0 });
-            }
-        }
+        self.leveling.published.clear();
+        let _ = self.mpv.tx.send(MpvCmd::ResetGains { off: mode == Leveling::Off });
         self.level_around_current();
         true
     }

@@ -62,6 +62,10 @@ pub enum MpvCmd {
         part: String,
         db: f64,
     },
+    /// Forgets every gain; `off` stops the script from waiting for new ones.
+    ResetGains {
+        off: bool,
+    },
     GetProperty {
         name: String,
         request_id: u64,
@@ -749,6 +753,12 @@ fn cmd_to_lines(cmd: MpvCmd) -> Vec<String> {
         }
         MpvCmd::SetGain { part, db } => {
             json!({"command": ["set_property", format!("user-data/shmc/gain/{part}"), db]})
+        }
+        MpvCmd::ResetGains { off } => {
+            return vec![
+                json!({"command": ["set_property", "user-data/shmc/gain", {}]}).to_string(),
+                json!({"command": ["set_property", "user-data/shmc/off", off]}).to_string(),
+            ];
         }
         MpvCmd::GetProperty { name, request_id } => {
             json!({"command": ["get_property", name], "request_id": request_id})
