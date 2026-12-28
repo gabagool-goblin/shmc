@@ -20,8 +20,10 @@ pub(super) struct PendingRating {
 #[derive(Default)]
 pub(super) struct RatingWrites {
     running: HashMap<String, RatingWrite>,
-    /// Rated in this run; a read that started earlier must not bring the old rating back.
-    saved: HashSet<String>,
+    /// Track info requests not answered yet, by track.
+    reading: HashMap<String, usize>,
+    /// Rated during a read, which may still carry the old rating.
+    stale: HashSet<String>,
 }
 
 struct RatingWrite {
@@ -181,9 +183,25 @@ impl App {
         }
     }
 
+    pub(super) fn request_track_info(&mut self, key: String) {
+        *self.rating_writes.reading.entry(key.clone()).or_default() += 1;
+        let _ = self.plex.tx.send(PlexCmd::LoadTrackInfo(key));
+    }
+
+    /// True if the reply may be older than the last rating.
+    pub(super) fn track_info_answered(&mut self, key: &str) -> bool {
+        let w = &mut self.rating_writes;
+        let left = w.reading.remove(key).map_or(0, |n| n.saturating_sub(1));
+        if left > 0 {
+            w.reading.insert(key.to_string(), left);
+            return w.stale.contains(key);
+        }
+        w.stale.remove(key)
+    }
+
     pub(super) fn rating_read(&mut self, key: &str, rating: Option<u8>) {
-        let w = &self.rating_writes;
-        if !w.running.contains_key(key) && !w.saved.contains(key) {
+        let stale = self.track_info_answered(key);
+        if !stale && !self.rating_running_for(key) {
             self.ratings.insert(key.to_string(), rating);
         }
     }
@@ -196,7 +214,9 @@ impl App {
     /// The server confirmed a write.
     pub(super) fn rating_saved(&mut self, rating_key: String, rating: Option<u8>, title: String) {
         self.rating_answered(&rating_key, Some(rating));
-        self.rating_writes.saved.insert(rating_key.clone());
+        if self.rating_writes.reading.contains_key(&rating_key) {
+            self.rating_writes.stale.insert(rating_key.clone());
+        }
         self.ratings.insert(rating_key, rating);
         let msg = match (self.ui.rating_style, rating) {
             (RatingStyle::One, Some(_)) => format!("starred: {title}"),

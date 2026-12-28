@@ -306,7 +306,10 @@ impl App {
                     self.transient_err(error);
                 }
             }
-            Msg::TrackInfoFailed { rating_key } => self.level_track_info_failed(rating_key),
+            Msg::TrackInfoFailed { rating_key } => {
+                self.track_info_answered(&rating_key);
+                self.level_track_info_failed(rating_key);
+            }
             Msg::PreviewFailed { key }
                 if self.playlists.tracks_for.as_deref() == Some(key.as_str()) =>
             {
@@ -546,7 +549,7 @@ impl App {
             self.ui.rating_style != RatingStyle::Off && !self.ratings.contains_key(&key);
         self.audio = if full { bulk } else { cached.unwrap_or(bulk) };
         if need_audio || need_rating {
-            let _ = self.plex.tx.send(PlexCmd::LoadTrackInfo(key));
+            self.request_track_info(key);
         }
         self.level_around_current();
     }
