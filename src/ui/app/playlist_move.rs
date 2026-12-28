@@ -3,6 +3,8 @@
 use super::playlist_edit::{now_secs, BUSY};
 use super::{App, ListRef, Msg, PlaylistsCol};
 use crate::plex::playlist_edit::{Change, PlaylistEdit};
+use crate::plex::Track;
+use std::collections::HashSet;
 use tokio::sync::mpsc::{error::TryRecvError, UnboundedReceiver};
 
 const MOVE_DELAY_MS: u64 = 500;
@@ -12,6 +14,7 @@ pub(super) struct PendingMove {
     name: String,
     item: String,
     after: Option<String>,
+    before: Vec<Track>,
 }
 
 #[derive(Default)]
@@ -23,6 +26,8 @@ pub(super) struct Moves {
     /// An edit made while a move was in flight; sent after its reply.
     pub(super) queued: Option<PlaylistEdit>,
     reload: Option<String>,
+    /// The rows before the move in flight, put back if it fails.
+    before: Vec<Track>,
 }
 
 impl App {
@@ -42,6 +47,10 @@ impl App {
         }
         if self.playlists.tracks.filter.is_active() {
             self.transient_err("clear the filter to reorder".into());
+            return;
+        }
+        if self.removing_or_undoing(&id) {
+            self.transient_err(BUSY.into());
             return;
         }
         let Some(from) = self.real_at(ListRef::PlItems) else { return };
@@ -76,6 +85,10 @@ impl App {
             self.transient_err("Plex gave no item id for this track".into());
             return;
         };
+        let before = match self.playlist_edit.moves.pending.take() {
+            Some(p) => p.before,
+            None => self.playlists.tracks.items.clone(),
+        };
         self.playlists.tracks.items.swap(from, to);
         if let Some(cached) = self.playlists.preview_cache.get_mut(&id) {
             if from.max(to) < cached.len() {
@@ -84,13 +97,36 @@ impl App {
         }
         self.playlists.tracks.state.select(Some(to));
         self.forget_undo_of(&id);
-        self.playlist_edit.moves.pending = Some(PendingMove { id, name, item, after });
+        self.playlist_edit.moves.pending = Some(PendingMove { id, name, item, after, before });
         self.playlist_edit.moves.epoch = self.playlist_edit.moves.epoch.wrapping_add(1);
         let (tx, epoch) = (self.msg_tx.clone(), self.playlist_edit.moves.epoch);
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(MOVE_DELAY_MS));
             let _ = tx.send(Msg::PlaylistMoveDue { epoch });
         });
+    }
+
+    pub(super) fn forget_move_in(&mut self, id: &str) {
+        self.playlist_edit.moves.pending.take_if(|p| p.id == id);
+    }
+
+    /// Keeps a pending move clear of tracks removed before it is sent.
+    pub(super) fn trim_pending_move(&mut self, id: &str, gone: &HashSet<&str>) {
+        let open = self.playlists.tracks_for.as_deref() == Some(id);
+        let pending = &mut self.playlist_edit.moves.pending;
+        let Some(p) = pending.as_mut().filter(|p| p.id == id) else { return };
+        let is_gone = |i: Option<&str>| i.is_some_and(|i| gone.contains(i));
+        p.before.retain(|t| !is_gone(t.playlist_item_id.as_deref()));
+        let rows = &self.playlists.tracks.items;
+        let at = rows.iter().position(|t| t.playlist_item_id.as_ref() == Some(&p.item));
+        match at.filter(|_| open) {
+            Some(at) => {
+                let above = at.checked_sub(1).map(|a| &rows[a]);
+                p.after = above.and_then(|t| t.playlist_item_id.clone());
+            }
+            None if is_gone(Some(&p.item)) || is_gone(p.after.as_deref()) => *pending = None,
+            None => {}
+        }
     }
 
     pub(super) fn move_due(&mut self, epoch: u64) {
@@ -103,8 +139,10 @@ impl App {
         if self.edit_running() {
             return;
         }
-        if let Some(PendingMove { id, name, item, after }) = self.playlist_edit.moves.pending.take()
+        if let Some(PendingMove { id, name, item, after, before }) =
+            self.playlist_edit.moves.pending.take()
         {
+            self.playlist_edit.moves.before = before;
             self.playlist_edit.moves.in_flight = Some(id.clone());
             self.dispatch_edit(PlaylistEdit::Move { id, name, item, after });
         }
@@ -124,6 +162,7 @@ impl App {
     pub(super) fn moved(&mut self, id: String, name: String, outcome: Change) {
         let m = &mut self.playlist_edit.moves;
         m.in_flight = None;
+        let before = std::mem::take(&mut m.before);
         let reason = match outcome {
             Change::Done => {
                 if let Some(p) = self.playlists.list.items.iter_mut().find(|p| p.rating_key == id) {
@@ -138,15 +177,24 @@ impl App {
                 }
                 return;
             }
-            Change::Missing => format!("a track moved in \"{name}\" is no longer there; reloaded"),
+            Change::Missing => format!("a track moved in \"{name}\" is no longer there"),
             Change::Failed(reason) => {
-                format!("could not move the track in \"{name}\": {reason}; reloaded")
+                format!("could not move the track in \"{name}\": {reason}")
             }
         };
         if self.playlist_edit.moves.pending.as_ref().is_some_and(|p| p.id == id) {
             self.playlist_edit.moves.pending = None;
         }
         self.playlist_edit.moves.reload = None;
+        self.move_failed_before_removal(&id, &before);
+        if self.playlists.tracks_for.as_deref() == Some(id.as_str()) && !before.is_empty() {
+            let kept = self.highlighted_playlist_row();
+            self.playlists.tracks.items = before;
+            self.drop_visual(ListRef::PlItems);
+            self.refilter(ListRef::PlItems);
+            let row = self.playlist_row_of(kept);
+            self.playlists.tracks.state.select(row);
+        }
         self.transient_err(reason);
         self.refresh_playlist_preview(&id);
     }

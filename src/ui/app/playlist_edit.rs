@@ -2,7 +2,7 @@
 
 use super::input::has_ctrl_or_alt;
 use super::playlist_move::Moves;
-use super::playlist_remove::Undo;
+use super::playlist_remove::{Removing, Undo};
 use super::{App, ListRef, PlexCmd};
 use crate::plex::playlist_edit::{AddOutcome, EditReply, PlaylistEdit};
 use crate::plex::{HitKind, Playlist, Track};
@@ -20,7 +20,7 @@ pub(super) struct PlaylistEditor {
     question: Option<Question>,
     pub(super) busy: bool,
     pub(super) undo: Option<Undo>,
-    kept_row: Option<(String, usize, Option<String>)>,
+    pub(super) removing: Option<Removing>,
     pub(super) moves: Moves,
     add_epoch: u64,
     adding: Option<PendingAdd>,
@@ -226,6 +226,10 @@ impl App {
             total,
             error: (self.status_error && !self.status.is_empty()).then(|| self.status.clone()),
         })
+    }
+
+    pub(super) fn playlist_picker_open(&self) -> bool {
+        self.playlist_edit.picker.is_some()
     }
 
     pub(super) fn has_playlist_question(&self) -> bool {
@@ -606,6 +610,7 @@ impl App {
 
     pub(super) fn playlist_edited(&mut self, reply: EditReply) {
         self.playlist_edit.busy = false;
+        let picked = self.picked_playlist();
         match reply {
             EditReply::Added { id, name, outcome } => self.added(id, name, outcome),
             EditReply::Removed { id, name, outcome } => self.removed(id, name, outcome),
@@ -614,6 +619,7 @@ impl App {
             EditReply::Renamed { id, title, outcome } => self.renamed(id, title, outcome),
             EditReply::Deleted { id, name, outcome } => self.deleted(id, name, outcome),
         }
+        self.repick_playlist(picked);
         if let Some(edit) = self.playlist_edit.moves.queued.take() {
             self.dispatch_edit(edit);
         }
@@ -657,40 +663,27 @@ impl App {
         self.refresh_playlist_preview(id);
     }
 
-    /// Reloads an open playlist after an edit; the cursor stays on its row.
     pub(super) fn refresh_playlist_preview(&mut self, id: &str) {
-        self.reload_open_playlist(id, false);
-    }
-
-    /// With `by_item`, the cursor follows the highlighted track's item id when it is still there.
-    pub(super) fn reload_open_playlist(&mut self, id: &str, by_item: bool) {
         self.playlists.preview_cache.remove(id);
         if self.playlists.tracks_for.as_deref() == Some(id) {
-            let tracks = &self.playlists.tracks;
-            let row = tracks.state.selected().unwrap_or(0);
-            let item = by_item
-                .then(|| {
-                    let real = tracks.filter.real(row, tracks.items.len());
-                    tracks.items.get(real)?.playlist_item_id.clone()
-                })
-                .flatten();
-            self.playlist_edit.kept_row = Some((id.to_string(), row, item));
             self.load_playlist_preview(id.to_string());
         }
     }
 
-    /// Row 0 for a newly opened playlist; after a reload, the kept item, else the same row.
-    pub(super) fn first_track_row(&mut self, key: &str) -> Option<usize> {
-        let kept = self.playlist_edit.kept_row.take().filter(|(k, ..)| k == key);
+    pub(super) fn highlighted_playlist_row(&self) -> (usize, Option<String>) {
+        let tracks = &self.playlists.tracks;
+        let row = tracks.state.selected().unwrap_or(0);
+        let real = tracks.filter.real(row, tracks.items.len());
+        (row, tracks.items.get(real).and_then(|t| t.playlist_item_id.clone()))
+    }
+
+    /// Where that track is now, else the same row.
+    pub(super) fn playlist_row_of(&self, (row, item): (usize, Option<String>)) -> Option<usize> {
         let visible = self.vis_len(ListRef::PlItems);
-        let by_item = kept.as_ref().and_then(|(_, _, item)| {
-            let tracks = &self.playlists.tracks;
-            let item = item.as_ref()?;
-            let real =
-                tracks.items.iter().position(|t| t.playlist_item_id.as_ref() == Some(item))?;
-            tracks.filter.cursor_of(real)
-        });
-        (visible > 0)
-            .then(|| by_item.unwrap_or_else(|| kept.map_or(0, |(_, row, _)| row.min(visible - 1))))
+        let tracks = &self.playlists.tracks;
+        let found = item
+            .and_then(|i| tracks.items.iter().position(|t| t.playlist_item_id.as_ref() == Some(&i)))
+            .and_then(|real| tracks.filter.cursor_of(real));
+        (visible > 0).then(|| found.unwrap_or(row.min(visible - 1)))
     }
 }

@@ -136,13 +136,22 @@ impl App {
                 if self.playlists.tracks_for.as_deref() == Some(rating_key.as_str())
                     && !self.reload_held(&rating_key)
                 {
-                    self.playlists.preview_cache.insert(rating_key.clone(), tracks.clone());
+                    let reloaded = !self.playlists.tracks.items.is_empty();
+                    let kept = self.highlighted_playlist_row();
+                    self.playlists.preview_cache.insert(rating_key, tracks.clone());
                     self.playlists.tracks.items = tracks;
                     self.drop_visual(ListRef::PlItems);
                     self.refilter(ListRef::PlItems);
-                    let row = self.first_track_row(&rating_key);
+                    let row = match kept {
+                        _ if !reloaded => (0, None),
+                        (row, _) if self.playlists.focus == PlaylistsCol::List => (row, None),
+                        kept => kept,
+                    };
+                    let row = self.playlist_row_of(row);
                     self.playlists.tracks.state.select(row);
-                    self.announce_preview_cap();
+                    if !reloaded {
+                        self.announce_preview_cap();
+                    }
                 }
             }
             Msg::PreviewPlaylist { key, epoch } => {
@@ -298,13 +307,19 @@ impl App {
                 }
             }
             Msg::TrackInfoFailed { rating_key } => self.level_track_info_failed(rating_key),
-            Msg::PreviewFailed { key } => {
-                // Retry on the next highlight, or a dead server is asked on every message
-                if self.playlists.tracks_for.as_deref() == Some(key.as_str()) {
+            Msg::PreviewFailed { key }
+                if self.playlists.tracks_for.as_deref() == Some(key.as_str()) =>
+            {
+                if self.playlists.tracks.items.is_empty() {
+                    // Retry on the next highlight, or a dead server is asked on every message
                     self.playlists.tracks_for = None;
                     self.preview_blocked = Some(key);
+                } else if !self.status_error || self.status.is_empty() {
+                    let msg = "could not reload the playlist; :refresh tries again";
+                    self.transient_err(msg.into());
                 }
             }
+            Msg::PreviewFailed { .. } => {}
         }
         self.preview_playlist();
         self.follow_discover();
