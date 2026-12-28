@@ -191,7 +191,7 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
         Err(e) => b.fail(format!("server unreachable or token rejected: {e:#}")),
     }
     match client.features().await {
-        Ok(f) => {
+        Ok(Some(f)) => {
             b.ok(features_line(f));
             if cfg.mpv.leveling() != crate::playback::Leveling::Off && !f.loudness {
                 b.warn(
@@ -200,6 +200,7 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
                 );
             }
         }
+        Ok(None) => b.warn("the server does not list its Plex Pass features"),
         Err(e) => b.warn(format!("could not read the server's Plex Pass features: {e:#}")),
     }
     match client.music_sections().await {

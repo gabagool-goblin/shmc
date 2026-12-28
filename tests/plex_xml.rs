@@ -318,7 +318,7 @@ fn match_percent_is_clamped() {
 #[test]
 fn parse_root_fixture_reads_owner_features() {
     let c: MediaContainer = quick_xml::de::from_str(include_str!("fixtures/root.xml")).unwrap();
-    let f = shmc::plex::sonic::Features::from_container(&c);
+    let f = shmc::plex::sonic::Features::from_container(&c).unwrap();
     assert!(f.sonic_analysis);
     assert!(f.radio);
     assert!(!f.loudness);
