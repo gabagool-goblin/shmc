@@ -95,6 +95,7 @@ impl App {
             Err(e) => {
                 tracing::warn!("cannot read the saved queue: {e:#}");
                 self.transient_err("saved queue unreadable; starting empty".into());
+                self.restore.unapplied = true;
             }
         }
         Some(path)
@@ -126,6 +127,7 @@ impl App {
         }
         if saved.server != self.server {
             tracing::info!("not restoring a queue saved for another server");
+            self.restore.unapplied = true;
             return;
         }
         let seq = self.issue_seq(true);
@@ -167,6 +169,7 @@ impl App {
         self.autosave.due = Some(now + AUTOSAVE_EVERY);
         let saved = self.saved_queue();
         if self.autosave.written.as_ref() != Some(&saved) && self.store_queue(path, &saved) {
+            self.restore.unapplied &= saved.tracks.is_empty();
             self.autosave.written = Some(saved);
         }
     }

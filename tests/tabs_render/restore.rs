@@ -309,3 +309,24 @@ async fn the_place_in_the_queue_is_kept_when_mpv_exits() {
     let saved = written(&path);
     assert_eq!((saved.current, saved.position), (Some(2), 40.0));
 }
+
+#[tokio::test]
+async fn a_queue_saved_for_another_server_is_kept_until_another_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("queue.json");
+    let mut s = saved(&[1, 2], Some(0), 10.0);
+    s.server = "http://10.0.0.2:32400".into();
+    saved_queue::write(&path, &s).unwrap();
+    let mut app = new_app().await;
+    app.restore_queue(s.clone());
+    app.save_queue(&path);
+    assert_eq!(written(&path), s);
+
+    app.queue.items = vec![track(5)];
+    let now = std::time::Instant::now();
+    app.autosave_queue(&path, now);
+    app.autosave_queue(&path, now + std::time::Duration::from_secs(60));
+    app.queue.items.clear();
+    app.save_queue(&path);
+    assert!(!path.exists());
+}
