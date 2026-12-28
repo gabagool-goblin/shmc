@@ -1,6 +1,6 @@
 //! Gains for the leveling script.
 
-use super::{App, PlexCmd};
+use super::App;
 use crate::playback::{leveling, Leveling, MpvCmd};
 use crate::plex::{AudioInfo, Track};
 use std::collections::HashSet;
@@ -67,7 +67,7 @@ impl App {
             match self.full_audio(&track) {
                 Some(audio) => self.publish_gain(&track, &audio),
                 None if i != current && self.leveling.asked.insert(track.rating_key.clone()) => {
-                    let _ = self.plex.tx.send(PlexCmd::LoadTrackInfo(track.rating_key));
+                    self.request_track_info(track.rating_key);
                 }
                 None => {}
             }

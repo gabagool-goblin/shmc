@@ -402,16 +402,33 @@ async fn ratings_of_one_track_are_sent_one_at_a_time() {
     assert_eq!(rates(&mut plex), [("t1".to_string(), Some(10))]);
 }
 
+fn info(key: &str, user_rating: Option<u8>) -> Msg {
+    Msg::TrackInfo { rating_key: key.into(), audio: AudioInfo::default(), user_rating }
+}
+
+fn rated(key: &str, rating: u8) -> Msg {
+    Msg::Rated { rating_key: key.into(), rating: Some(rating), title: "x".into() }
+}
+
 #[tokio::test]
 async fn a_read_from_before_a_rating_does_not_undo_it() {
     let (mut app, _plex) = playing(RatingStyle::Five).await;
-    keys(&mut app, "r4");
-    let read =
-        || Msg::TrackInfo { rating_key: "t1".into(), audio: Default::default(), user_rating: None };
-    app.handle_msg(read());
-    app.handle_msg(Msg::Rated { rating_key: "t1".into(), rating: Some(8), title: "x".into() });
-    app.handle_msg(read());
-    assert_eq!(app.ratings["t1"], Some(8));
+    app.handle_msg(playlist_pos(2));
+    keys(&mut app, "R4");
+    app.handle_msg(rated("t2", 8));
+    app.handle_msg(info("t2", None));
+    assert_eq!(app.ratings["t2"], Some(8));
+}
+
+#[tokio::test]
+async fn a_read_from_after_a_rating_brings_a_newer_one() {
+    let (mut app, _plex) = playing(RatingStyle::Five).await;
+    app.queue.state.select(Some(2));
+    keys(&mut app, "r3");
+    app.handle_msg(rated("t2", 6));
+    app.handle_msg(playlist_pos(2));
+    app.handle_msg(info("t2", Some(10)));
+    assert_eq!(app.ratings["t2"], Some(10));
 }
 
 #[tokio::test]
