@@ -33,6 +33,7 @@ async fn five_style_digit_rates_and_zero_clears() {
     assert!(rates(&mut plex).is_empty(), "asking sends nothing");
     app.handle_msg(key('4'));
     assert_eq!(rates(&mut plex), [("t1".to_string(), Some(8))]);
+    app.handle_msg(Msg::Rated { rating_key: "t1".into(), rating: Some(8), title: "x".into() });
     app.handle_msg(key('r'));
     app.handle_msg(key('0'));
     assert_eq!(rates(&mut plex), [("t1".to_string(), None)]);
@@ -64,7 +65,7 @@ async fn one_style_toggles_without_asking() {
     app.handle_msg(key('r'));
     assert_eq!(rates(&mut plex), [("t1".to_string(), Some(10))]);
     assert!(app.status.is_empty(), "no question: {}", app.status);
-    app.ratings.insert("t1".into(), Some(6));
+    app.handle_msg(Msg::Rated { rating_key: "t1".into(), rating: Some(10), title: "x".into() });
     app.handle_msg(key('r'));
     assert_eq!(rates(&mut plex), [("t1".to_string(), None)]);
 }
@@ -377,4 +378,49 @@ async fn rating_is_dim_except_on_the_playing_row() {
     let (ordinary, playing) = (style_at("Starfall! 0 4*", "4*"), style_at("Starfall! 1 4*", "4*"));
     assert_ne!(ordinary, style_at("Starfall! 0 4*", "Starfall! 0"), "dim, not the title's");
     assert_ne!(ordinary, playing);
+}
+
+#[tokio::test]
+async fn a_second_press_takes_the_star_back_before_plex_answers() {
+    let (mut app, mut plex) = playing(RatingStyle::One).await;
+    app.handle_msg(key('r'));
+    app.handle_msg(key('r'));
+    let mut sent = rates(&mut plex);
+    let saved = |rating| Msg::Rated { rating_key: "t1".into(), rating, title: "x".into() };
+    app.handle_msg(saved(Some(10)));
+    sent.extend(rates(&mut plex));
+    assert_eq!(sent, [("t1".to_string(), Some(10)), ("t1".to_string(), None)]);
+}
+
+#[tokio::test]
+async fn ratings_of_one_track_are_sent_one_at_a_time() {
+    let (mut app, mut plex) = playing(RatingStyle::Five).await;
+    keys(&mut app, "r2");
+    keys(&mut app, "r5");
+    assert_eq!(rates(&mut plex), [("t1".to_string(), Some(4))]);
+    app.handle_msg(Msg::Rated { rating_key: "t1".into(), rating: Some(4), title: "x".into() });
+    assert_eq!(rates(&mut plex), [("t1".to_string(), Some(10))]);
+}
+
+#[tokio::test]
+async fn a_read_from_before_a_rating_does_not_undo_it() {
+    let (mut app, _plex) = playing(RatingStyle::Five).await;
+    keys(&mut app, "r4");
+    let read =
+        || Msg::TrackInfo { rating_key: "t1".into(), audio: Default::default(), user_rating: None };
+    app.handle_msg(read());
+    app.handle_msg(Msg::Rated { rating_key: "t1".into(), rating: Some(8), title: "x".into() });
+    app.handle_msg(read());
+    assert_eq!(app.ratings["t1"], Some(8));
+}
+
+#[tokio::test]
+async fn a_failed_rating_still_sends_the_next_one() {
+    let (mut app, mut plex) = playing(RatingStyle::Five).await;
+    keys(&mut app, "r2");
+    keys(&mut app, "r5");
+    rates(&mut plex);
+    app.handle_msg(Msg::RatingFailed { rating_key: "t1".into(), error: "HTTP 500".into() });
+    assert!(app.status_error, "{}", app.status);
+    assert_eq!(rates(&mut plex), [("t1".to_string(), Some(10))]);
 }

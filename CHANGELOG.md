@@ -48,6 +48,7 @@ All notable changes to shmc are documented here. The format follows
 - Changing or turning off loudness leveling takes full effect at the next track, without a pause before it.
 - Radio no longer sends Plex one request after another when a station only repeats itself.
 - shmc starts when the path of the home folder is long.
+- Quick changes to a track's rating are sent in order, so the last one stays.
 
 ## 0.5.0 — 2026-12-13
 

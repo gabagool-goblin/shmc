@@ -381,7 +381,8 @@ pub fn spawn_plex_worker(
                             let _ = tx.send(Msg::Rated { rating_key: key, rating, title });
                         }
                         Err(e) => {
-                            let _ = tx.send(Msg::Error(format!("rating failed: {e:#}")));
+                            let error = format!("{e:#}");
+                            let _ = tx.send(Msg::RatingFailed { rating_key: key, error });
                         }
                     },
                 }

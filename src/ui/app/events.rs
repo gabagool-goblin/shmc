@@ -230,8 +230,9 @@ impl App {
             Msg::Rated { rating_key, rating, title } => {
                 self.rating_saved(rating_key, rating, title);
             }
+            Msg::RatingFailed { rating_key, error } => self.rating_failed(rating_key, error),
             Msg::TrackInfo { rating_key, audio, user_rating } => {
-                self.ratings.insert(rating_key.clone(), user_rating);
+                self.rating_read(&rating_key, user_rating);
                 self.level_track_info(&rating_key, &audio);
                 self.audio_cache.insert(rating_key.clone(), audio.clone());
                 let wanted = self.current_track().map(|t| t.rating_key.as_str())
