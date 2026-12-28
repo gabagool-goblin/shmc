@@ -831,11 +831,15 @@ fn ui_loop(
         }
     }
     app.finish_reporting();
-    app.finish_playlist_edits(&mut started.msg_rx, std::time::Duration::from_secs(2));
+    let all_sent =
+        app.finish_playlist_edits(&mut started.msg_rx, std::time::Duration::from_secs(2));
     if let Some(path) = &queue_file {
         app.save_queue(path);
     }
-    Ok(UiEnd::from_state(app.should_quit, app.mpv_exited))
+    Ok(match UiEnd::from_state(app.should_quit, app.mpv_exited) {
+        UiEnd::Quit if !all_sent => UiEnd::ChangesLeft,
+        end => end,
+    })
 }
 
 #[cfg(test)]

@@ -49,6 +49,7 @@ All notable changes to shmc are documented here. The format follows
 - Radio no longer sends Plex one request after another when a station only repeats itself.
 - shmc starts when the path of the home folder is long.
 - Quick changes to a track's rating are sent in order, so the last one stays.
+- shmc says so when it quits before Plex has confirmed a playlist change or a rating.
 
 ## 0.5.0 — 2026-12-13
 
