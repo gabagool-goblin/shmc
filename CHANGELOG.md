@@ -9,6 +9,7 @@ All notable changes to shmc are documented here. The format follows
 ### Fixed
 
 - The library loads through a proxy that needs a login and redirects http to https.
+- An artist or album found by Search in another music library opens in the Browser, and the artist can be added to the queue.
 
 ## 0.5.1 — 2026-12-28
 

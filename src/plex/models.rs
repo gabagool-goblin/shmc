@@ -18,6 +18,8 @@ pub struct MediaContainer {
     /// Size of the whole result, reported beside a page.
     #[serde(rename = "@totalSize", default, deserialize_with = "lenient")]
     pub total_size: Option<usize>,
+    #[serde(rename = "@librarySectionID", default)]
+    pub library_section_id: Option<String>,
     /// Comma-separated, on the server root `/` only.
     #[serde(rename = "@ownerFeatures", default)]
     pub owner_features: Option<String>,

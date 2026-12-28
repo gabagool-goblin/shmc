@@ -211,7 +211,18 @@ impl PlexClient {
         Ok(artists)
     }
 
+    /// From the artist's own library when `section` has nothing by them.
     pub async fn albums(&self, section: &str, artist_key: &str) -> Result<Vec<Album>> {
+        let albums = self.section_albums(section, artist_key).await?;
+        if albums.is_empty() {
+            if let Some(own) = self.other_section(section, artist_key).await? {
+                return self.section_albums(&own, artist_key).await;
+            }
+        }
+        Ok(albums)
+    }
+
+    async fn section_albums(&self, section: &str, artist_key: &str) -> Result<Vec<Album>> {
         let dirs = self
             .get_all_paged(
                 &format!("/library/sections/{section}/all?type=9&parent={artist_key}"),
@@ -232,8 +243,19 @@ impl PlexClient {
         Ok(c.into_tracks())
     }
 
-    /// Paged: a compilation "artist" can have tens of thousands of tracks.
+    /// From the artist's own library when `section` has nothing by them.
     pub async fn artist_tracks(&self, section: &str, artist_key: &str) -> Result<Vec<Track>> {
+        let tracks = self.section_tracks(section, artist_key).await?;
+        if tracks.is_empty() {
+            if let Some(own) = self.other_section(section, artist_key).await? {
+                return self.section_tracks(&own, artist_key).await;
+            }
+        }
+        Ok(tracks)
+    }
+
+    /// Paged: a compilation "artist" can have tens of thousands of tracks.
+    async fn section_tracks(&self, section: &str, artist_key: &str) -> Result<Vec<Track>> {
         self.get_all_paged(
             &format!("/library/sections/{section}/all?type=10&artist.id={artist_key}"),
             PLAYLIST_PAGE_SIZE,
@@ -241,6 +263,17 @@ impl PlexClient {
             |t: &Track| t.rating_key.clone(),
         )
         .await
+    }
+
+    /// The artist's library, when it is not `section`.
+    async fn other_section(&self, section: &str, artist_key: &str) -> Result<Option<String>> {
+        let c = match self.get_xml(&format!("/library/metadata/{artist_key}")).await {
+            Ok(c) => c,
+            Err(e) if e.is::<NotFound>() => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let own = c.directories.into_iter().next().and_then(|d| d.library_section_id);
+        Ok(own.or(c.library_section_id).filter(|own| own != section))
     }
 
     pub async fn track(&self, rating_key: &str) -> Result<Track> {
@@ -714,5 +747,31 @@ mod tests {
         assert!(head.contains("x-plex-device-name: shmc"), "{head}");
         assert!(head.contains("x-plex-platform: "), "{head}");
         assert!(head.contains("x-plex-token: faketoken-timeline"), "{head}");
+    }
+
+    #[tokio::test]
+    async fn an_artist_of_another_library_is_listed_from_it() {
+        let (base, seen, _) = serve_full(|line| {
+            let path = line.split(' ').nth(1).unwrap();
+            let body = match path.split(['?', '&']).collect::<Vec<_>>()[..] {
+                ["/library/metadata/77"] => "<Directory key=\"a\" librarySectionID=\"4\"/>",
+                ["/library/metadata/78"] => {
+                    return (200, "<MediaContainer librarySectionID=\"4\"><Directory key=\"a\"/></MediaContainer>".into());
+                }
+                ["/library/sections/4/all", "type=9", ..] => "<Directory ratingKey=\"5\" key=\"k\"/>",
+                ["/library/sections/4/all", "type=10", ..] => "<Track ratingKey=\"6\" key=\"k\"/>",
+                _ => "",
+            };
+            (200, format!("<MediaContainer>{body}</MediaContainer>"))
+        })
+        .await;
+        let client = PlexClient::new(&base, "faketoken-lib");
+        for artist in ["77", "78"] {
+            assert_eq!(client.albums("1", artist).await.unwrap().len(), 1, "{artist}");
+            assert_eq!(client.artist_tracks("1", artist).await.unwrap().len(), 1, "{artist}");
+        }
+        seen.lock().unwrap().clear();
+        assert!(client.albums("9", "79").await.unwrap().is_empty());
+        assert_eq!(seen.lock().unwrap().len(), 2);
     }
 }
