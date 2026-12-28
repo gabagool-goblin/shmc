@@ -41,14 +41,46 @@ fn location(resp: &reqwest::Response) -> Option<Url> {
     resp.url().join(location).ok()
 }
 
-/// Where to send a write again. Not on a 303, which asks for a GET.
-fn redirected_write(resp: &reqwest::Response) -> Option<Url> {
+/// Where to send the request again. A 303 asks for a GET, so a write stops there.
+fn redirected(resp: &reqwest::Response, method: &reqwest::Method) -> Option<Url> {
     use reqwest::StatusCode as S;
     let resend = [S::MOVED_PERMANENTLY, S::FOUND, S::TEMPORARY_REDIRECT, S::PERMANENT_REDIRECT];
-    if !resend.contains(&resp.status()) {
+    let get_again = resp.status() == S::SEE_OTHER && method == reqwest::Method::GET;
+    if !resend.contains(&resp.status()) && !get_again {
         return None;
     }
     location(resp).filter(|next| may_follow(resp.url(), next))
+}
+
+/// The same request for another address; the server's login is already a header.
+fn resent(request: &reqwest::Request, mut next: Url) -> Option<reqwest::Request> {
+    let _ = next.set_username("");
+    let _ = next.set_password(None);
+    let mut request = request.try_clone()?;
+    *request.url_mut() = next;
+    Some(request)
+}
+
+/// Redirects by hand: reqwest drops the login when the port changes, as from http to https,
+/// and turns a redirected POST into a GET.
+pub(super) async fn send_following(
+    request: reqwest::RequestBuilder,
+) -> reqwest::Result<reqwest::Response> {
+    let (client, request) = request.build_split();
+    let mut request = request?;
+    let mut redirects = 0;
+    loop {
+        let sent = request.try_clone();
+        let resp = client.execute(request).await?;
+        let next = sent
+            .filter(|_| redirects < MAX_REDIRECTS)
+            .and_then(|sent| resent(&sent, redirected(&resp, sent.method())?));
+        match next {
+            Some(next) => request = next,
+            None => return Ok(resp),
+        }
+        redirects += 1;
+    }
 }
 
 /// Names only the origin: a proxy can echo the query string, token included, in `Location`.
@@ -64,19 +96,6 @@ pub(super) fn redirect_error(resp: &reqwest::Response) -> Option<String> {
         "Plex redirected to another address ({}); set server to that address",
         crate::redact::escape_field(&next.origin().ascii_serialization())
     ))
-}
-
-fn redirect_policy() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| {
-        let too_many = attempt.previous().len() > MAX_REDIRECTS;
-        let same_origin =
-            attempt.previous().last().is_some_and(|previous| may_follow(previous, attempt.url()));
-        if same_origin && !too_many {
-            attempt.follow()
-        } else {
-            attempt.stop()
-        }
-    })
 }
 
 /// Ceiling for an XML response; a 2,500-track page is ~4 MB.
@@ -121,7 +140,6 @@ pub(super) async fn read_capped(
 #[derive(Clone)]
 pub struct PlexClient {
     http: reqwest::Client,
-    /// Follows no redirects; `write_request` does.
     writes: reqwest::Client,
     base: String,
     token: String,
@@ -130,6 +148,12 @@ pub struct PlexClient {
 /// A write got no answer; Plex may still have applied it.
 #[derive(Debug)]
 pub(super) struct NoReply(reqwest::Error);
+
+impl NoReply {
+    pub(super) fn new(e: reqwest::Error) -> Self {
+        Self(e.without_url())
+    }
+}
 
 impl std::fmt::Display for NoReply {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -161,7 +185,7 @@ impl PlexClient {
             http: reqwest::Client::builder()
                 .read_timeout(quiet)
                 .timeout(READ_LIMIT)
-                .redirect(redirect_policy())
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("reqwest client"),
             writes: reqwest::Client::builder()
@@ -245,9 +269,7 @@ impl PlexClient {
     }
 
     async fn send_once(&self, url: &str, accept: &str, max_bytes: u64) -> Result<Vec<u8>> {
-        let resp = self
-            .request(reqwest::Method::GET, url, accept)
-            .send()
+        let resp = send_following(self.request(reqwest::Method::GET, url, accept))
             .await
             .with_context(|| format!("GET {}", crate::redact::shown_url(url)))?;
         let status = resp.status();
@@ -267,39 +289,23 @@ impl PlexClient {
         read_capped(resp, max_bytes, url).await
     }
 
-    /// Keeps the method on a redirect: reqwest turns a redirected POST into a GET.
     pub(super) async fn write_request(
         &self,
         method: reqwest::Method,
         url: &Url,
         client_id: Option<&str>,
     ) -> Result<reqwest::Response> {
-        let (user, password) = (url.username(), url.password());
-        let mut url = url.clone();
-        let mut redirects = 0;
-        loop {
-            tracing::debug!(
-                url = %crate::redact::shown_url(url.as_str()),
-                %method,
-                "plex write"
-            );
-            let request = self.writes.request(method.clone(), url);
-            let mut request = self.with_headers(request, "application/xml");
-            if let Some(id) = client_id {
-                request = request.header("X-Plex-Client-Identifier", id);
-            }
-            let resp = request.send().await.map_err(|e| NoReply(e.without_url()))?;
-            match redirected_write(&resp) {
-                Some(mut next) if redirects < MAX_REDIRECTS => {
-                    // reqwest takes the login out of the URL it reports
-                    let _ = next.set_username(user);
-                    let _ = next.set_password(password);
-                    url = next;
-                }
-                _ => return Ok(resp),
-            }
-            redirects += 1;
+        tracing::debug!(
+            url = %crate::redact::shown_url(url.as_str()),
+            %method,
+            "plex write"
+        );
+        let request = self.writes.request(method, url.clone());
+        let mut request = self.with_headers(request, "application/xml");
+        if let Some(id) = client_id {
+            request = request.header("X-Plex-Client-Identifier", id);
         }
+        Ok(send_following(request).await.map_err(NoReply::new)?)
     }
 }
 
@@ -489,5 +495,17 @@ mod tests {
         let full = full.lock().unwrap();
         assert_eq!(full.len(), 2);
         assert!(full.iter().all(|r| r.to_lowercase().contains("authorization: basic")), "{full:?}");
+    }
+
+    /// `http` to `https` on the default ports, the usual proxy setup, changes the port.
+    #[test]
+    fn a_redirect_to_https_keeps_the_login() {
+        let client = PlexClient::new("http://me:fakepass@plex", "faketoken-login");
+        let first = client.url_for("/library/sections").unwrap();
+        let read = client.request(reqwest::Method::GET, first.as_str(), "*/*").build().unwrap();
+        let again = resent(&read, url("https://plex/library/sections")).unwrap();
+        assert_eq!(again.url().as_str(), "https://plex/library/sections");
+        assert!(again.headers().contains_key("authorization"));
+        assert_eq!(again.headers()["x-plex-token"], "faketoken-login");
     }
 }
