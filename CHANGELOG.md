@@ -42,6 +42,7 @@ All notable changes to shmc are documented here. The format follows
 - After a skip with consume on, shmc no longer shows the wrong track as playing, and radio no longer runs out of tracks.
 - The saved queue keeps its place when mpv exits on its own.
 - Starting shmc with a different `plex.server` no longer deletes the queue saved for the other one.
+- Playback no longer starts again by itself after the sleep timer has ended.
 
 ## 0.5.0 — 2026-12-13
 

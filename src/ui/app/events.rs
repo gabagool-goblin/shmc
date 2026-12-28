@@ -266,6 +266,7 @@ impl App {
                     self.sleep_until = None;
                     self.sleep_mins = None;
                     self.sleep_cancel = None;
+                    self.cancel_resume();
                     if self.stopped {
                         self.transient("sleep timer: off".into());
                     } else {

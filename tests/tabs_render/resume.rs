@@ -162,3 +162,13 @@ async fn burst_to_the_end_of_the_queue_resumes_at_the_first_failure() {
 
     assert_eq!(played(&mut mpv), [30], "the first failure, not the last entry");
 }
+
+#[tokio::test]
+async fn the_sleep_timer_cancels_a_resume() {
+    let (mut app, mut plex, mut mpv) = stopped_by_failures().await;
+    run_cmd(&mut app, "sleep 30");
+    app.handle_msg(Msg::SleepTimer { epoch: 1 });
+    assert!(app.status.contains("sleep timer: off"), "{}", app.status);
+    answer_check(&mut app, &mut plex, true);
+    assert!(played(&mut mpv).is_empty());
+}
