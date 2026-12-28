@@ -194,3 +194,18 @@ async fn next_as_a_track_ends_consumes_both_tracks_left() {
     assert_eq!(queue_keys(&app), ["t0", "t3"]);
     assert_eq!(app.current, Some(1));
 }
+
+#[tokio::test]
+async fn a_position_after_the_consume_guard_expires_is_followed() {
+    let mut app = new_app().await;
+    app.queue.items = (0..4).map(track).collect();
+    app.current = Some(0);
+    app.stopped = false;
+    app.consume = true;
+    run_cmd(&mut app, "next");
+    app.consume = false;
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+
+    app.handle_msg(playlist_pos(1));
+    assert_eq!(app.current, Some(1));
+}

@@ -8,7 +8,6 @@ use crate::playback::{MpvCmd, MpvEvent};
 use crate::plex::AudioInfo;
 use crate::ui::keymap::Act;
 use ratatui::widgets::TableState;
-use std::time::Instant;
 
 /// mpv booleans come as bool, "no"/"inf"/"force" or numbers.
 fn prop_on(value: &Option<serde_json::Value>) -> bool {
@@ -315,14 +314,12 @@ impl App {
         let Some(guard) = self.expect_pos.as_mut() else {
             return false;
         };
-        if pos == guard.expected {
+        if pos == guard.expected || guard.expired() {
             self.expect_pos = None;
             return false;
         }
         guard.ignores = guard.ignores.saturating_add(1);
-        let spent = guard.max_ignores.is_some_and(|max| guard.ignores > max)
-            || Instant::now() >= guard.until;
-        if spent {
+        if guard.max_ignores.is_some_and(|max| guard.ignores > max) {
             self.expect_pos = None;
         }
         true

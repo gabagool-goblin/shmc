@@ -400,3 +400,13 @@ async fn the_queue_names_the_station_only_while_a_radio_plays() {
         assert!(!screen.contains("▸ Northwind"), "{w}x{h}\n{screen}");
     }
 }
+
+#[tokio::test]
+async fn a_skip_with_consume_does_not_stop_the_reads() {
+    let (mut app, mut plex) = radio_playing(12).await;
+    app.consume = true;
+    run_cmd(&mut app, "next");
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    app.handle_msg(Msg::Cava(Vec::new()));
+    assert_eq!(reads(&mut plex).len(), 1);
+}
