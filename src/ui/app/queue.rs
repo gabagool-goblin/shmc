@@ -16,7 +16,6 @@ pub(super) struct PosGuard {
     pub(super) until: Instant,
 }
 
-/// Both bursts are over in milliseconds; this is a safety net.
 const POS_GUARD_TTL: Duration = Duration::from_secs(2);
 
 impl PosGuard {
@@ -218,6 +217,7 @@ impl App {
         self.drop_visual(ListRef::Queue);
         self.unpause();
         let _ = self.mpv.tx.send(MpvCmd::Play(items));
+        self.awaits_start = true;
         self.current = Some(0);
         self.expect_pos = None;
         self.stopped = false;
@@ -294,6 +294,7 @@ impl App {
         }
         self.cancel_resume();
         let _ = self.mpv.tx.send(MpvCmd::PlayIndex(idx));
+        self.awaits_start = true;
         self.current = Some(idx);
         self.expect_pos = None;
         self.stopped = false;
@@ -510,6 +511,7 @@ impl App {
         if let Some(idx) = resume {
             if idx < self.queue.items.len() {
                 let _ = self.mpv.tx.send(MpvCmd::PlayIndex(idx));
+                self.awaits_start = true;
                 self.current = Some(idx);
                 self.stopped = false;
                 self.failed_at = None;

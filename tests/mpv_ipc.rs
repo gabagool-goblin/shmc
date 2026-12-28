@@ -102,6 +102,7 @@ async fn mpv_plays_queue_and_reports_state() {
     let url = "av://lavfi:sine=frequency=440:duration=1".to_string();
     handle.tx.send(MpvCmd::Play(vec![item(url)])).expect("send play");
 
+    let mut started = false;
     let mut saw_playlist_pos = false;
     let mut saw_time = false;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -132,7 +133,9 @@ async fn mpv_plays_queue_and_reports_state() {
                 }
                 _ => {}
             },
+            MpvEvent::StartFile => started = true,
             MpvEvent::EndFile { reason } => {
+                assert!(started, "consume needs the start before the end");
                 assert_eq!(reason, "eof", "track should end at eof, not {reason}");
                 break;
             }

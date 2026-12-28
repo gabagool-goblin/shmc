@@ -522,6 +522,8 @@ pub struct App {
     pub visual: Option<Visual>,
     /// Cleared by the matching event and by every app-initiated playback change.
     expect_pos: Option<PosGuard>,
+    /// Until mpv starts the file shmc chose, an `eof` is the previous one's.
+    awaits_start: bool,
     sleep_epoch: u64,
     sleep_until: Option<Instant>,
     sleep_mins: Option<u32>,
@@ -647,6 +649,7 @@ impl App {
             removed: Vec::new(),
             visual: None,
             expect_pos: None,
+            awaits_start: false,
             sleep_epoch: 0,
             sleep_until: None,
             sleep_mins: None,

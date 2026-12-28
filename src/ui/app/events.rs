@@ -444,12 +444,13 @@ impl App {
                         self.transient_err(format!("{title} failed to play; skipping"));
                     }
                 }
-                if reason == "eof" && self.consume {
+                if reason == "eof" && self.consume && !self.awaits_start {
                     if let Some(c) = self.current {
                         self.consume_finished(c);
                     }
                 }
             }
+            MpvEvent::StartFile => self.awaits_start = false,
             MpvEvent::Shutdown => {
                 self.report_stop();
                 self.transient_err("mpv exited".into());
