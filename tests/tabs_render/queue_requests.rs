@@ -248,6 +248,7 @@ async fn superseded_load_ignores_late_pages() {
             }
             "D" => {
                 app.tab = Tab::Queue;
+                app.clear_key_rest = std::time::Duration::ZERO;
                 app.handle_msg(key('D'));
                 app.handle_msg(key('D'));
             }

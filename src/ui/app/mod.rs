@@ -462,6 +462,11 @@ struct PendingPlaylist {
     armed_at: Instant,
 }
 
+struct PendingClear {
+    asked_at: Instant,
+    key_at: Instant,
+}
+
 /// Visual mode: `anchor` is a real index into `list`'s underlying vec.
 #[derive(Debug, Clone, Copy)]
 pub struct Visual {
@@ -526,8 +531,10 @@ pub struct App {
     /// App-side: each track leaves the queue once it finishes.
     pub consume: bool,
     pending_playlist: Option<PendingPlaylist>,
-    /// When "clear the queue?" was asked.
-    pending_clear: Option<Instant>,
+    pending_clear: Option<PendingClear>,
+    /// How long the clear key must rest before it answers "clear the queue?": longer than
+    /// the slowest delay before a held key repeats.
+    pub clear_key_rest: Duration,
     pending_rating: Option<rating::PendingRating>,
     playlist_edit: playlist_edit::PlaylistEditor,
     /// Ratings known per rating key, from a track's metadata or a confirmed write.
@@ -648,6 +655,7 @@ impl App {
             consume: false,
             pending_playlist: None,
             pending_clear: None,
+            clear_key_rest: Duration::from_secs(2),
             pending_rating: None,
             playlist_edit: playlist_edit::PlaylistEditor::default(),
             ratings: HashMap::new(),
