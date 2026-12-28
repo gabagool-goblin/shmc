@@ -107,12 +107,15 @@ impl App {
             return;
         };
 
-        // a held `D` must not answer its own "clear the queue?"
+        // a held key must not answer its own question
         if key.kind == KeyEventKind::Repeat
             && (self.pending_clear.is_some()
                 || self.has_pending_rating()
                 || self.has_playlist_question())
         {
+            return;
+        }
+        if self.clear_key_held(&keymap::key_id(&key)) {
             return;
         }
 
@@ -154,14 +157,13 @@ impl App {
 
         if self
             .pending_clear
-            .is_some_and(|t| t.elapsed() >= Duration::from_secs(self.confirm_timeout_secs))
+            .as_ref()
+            .is_some_and(|p| p.asked_at.elapsed() >= Duration::from_secs(self.confirm_timeout_secs))
         {
             self.pending_clear = None;
         }
         if self.pending_clear.take().is_some() {
-            let id = keymap::key_id(&key);
-            let clear_key = self.keymap.is_context_key(KeyCtx::Queue, &id)
-                && self.keymap.lookup(KeyCtx::Queue, &id) == Some(&Act::ClearQueue);
+            let clear_key = self.is_clear_key(&keymap::key_id(&key));
             match key.code {
                 crossterm::event::KeyCode::Char('y' | 'Y') => {
                     self.supersede_queue();

@@ -1,4 +1,4 @@
-use super::{App, Confirm, ListRef, QueueAction, ShuffleSnapshot, Visual, MAX_UNDO};
+use super::{App, Confirm, ListRef, PendingClear, QueueAction, ShuffleSnapshot, Visual, MAX_UNDO};
 use crate::playback::{LoadItem, MpvCmd};
 use crate::plex::{AudioInfo, Track};
 use crate::ui::keymap::{Act, KeyCtx};
@@ -642,6 +642,22 @@ impl App {
         }
     }
 
+    pub(super) fn is_clear_key(&self, id: &str) -> bool {
+        self.keymap.is_context_key(KeyCtx::Queue, id)
+            && self.keymap.lookup(KeyCtx::Queue, id) == Some(&Act::ClearQueue)
+    }
+
+    /// Terminals can send a held key as separate presses.
+    pub(super) fn clear_key_held(&mut self, id: &str) -> bool {
+        let clear_key = self.is_clear_key(id);
+        let lapses = Duration::from_secs(self.confirm_timeout_secs);
+        let Some(p) = self.pending_clear.as_mut().filter(|p| p.asked_at.elapsed() < lapses) else {
+            return false;
+        };
+        clear_key
+            && std::mem::replace(&mut p.key_at, Instant::now()).elapsed() < self.clear_key_rest
+    }
+
     pub(super) fn ask_clear_queue(&mut self) {
         if self.queue.items.is_empty() {
             // nothing to lose, but a replace still loading must go
@@ -650,14 +666,15 @@ impl App {
             return;
         }
         self.pending_playlist = None;
-        self.pending_clear = Some(Instant::now());
+        let now = Instant::now();
+        self.pending_clear = Some(PendingClear { asked_at: now, key_at: now });
         let key = self
             .keymap
             .first_key(KeyCtx::Queue, &Act::ClearQueue)
             .unwrap_or_else(|| ":clear".into());
         self.transient_secs(
             format!(
-                "clear the queue ({} tracks)? press {key} again or y to confirm · any other key cancels",
+                "clear the queue ({} tracks)? press y, or {key} again after 2 seconds · any other key cancels",
                 self.queue.items.len()
             ),
             self.confirm_timeout_secs,

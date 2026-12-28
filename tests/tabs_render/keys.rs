@@ -309,6 +309,7 @@ async fn clear_confirm_accepts_rebound_key() {
     assert_eq!(app.queue.items.len(), 3, "the first press only asks");
     assert!(app.status.contains('X'), "the question names the key: {}", app.status);
 
+    app.clear_key_rest = std::time::Duration::ZERO;
     app.handle_msg(key('X'));
     assert!(app.queue.items.is_empty(), "the rebound key confirms too");
 }

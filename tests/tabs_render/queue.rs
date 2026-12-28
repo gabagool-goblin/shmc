@@ -2,6 +2,7 @@ use super::playlist_edit::writable_app;
 use super::*;
 use crossterm::event::KeyEventKind;
 use shmc::ui::app::BrowserCol;
+use std::time::Duration;
 
 #[tokio::test]
 async fn clear_queue_stops_and_drops_the_cover() {
@@ -25,6 +26,7 @@ async fn clear_queue_stops_and_drops_the_cover() {
 #[tokio::test]
 async fn clearing_the_queue_asks_first() {
     let mut app = new_app().await;
+    app.clear_key_rest = Duration::ZERO;
     app.queue.items = (0..6).map(track).collect();
     app.current = Some(2);
     app.stopped = false;
@@ -55,6 +57,7 @@ async fn clearing_the_queue_asks_first() {
 #[tokio::test]
 async fn held_d_asks_but_does_not_clear() {
     let mut app = new_app().await;
+    app.clear_key_rest = Duration::ZERO;
     app.queue.items = (0..5).map(track).collect();
     app.handle_msg(key('D'));
     for _ in 0..5 {
@@ -68,6 +71,19 @@ async fn held_d_asks_but_does_not_clear() {
     assert!(app.status.contains("5 tracks"), "the question stays up: {}", app.status);
     app.handle_msg(key('D'));
     assert!(app.queue.items.is_empty(), "a fresh press does");
+}
+
+#[tokio::test]
+async fn d_repeated_as_presses_does_not_clear() {
+    let mut app = new_app().await;
+    app.queue.items = (0..5).map(track).collect();
+    for _ in 0..6 {
+        app.handle_msg(key('D'));
+    }
+    assert_eq!(app.queue.items.len(), 5);
+    assert!(app.status.contains("5 tracks"), "the question stays up: {}", app.status);
+    app.handle_msg(key('y'));
+    assert!(app.queue.items.is_empty());
 }
 
 #[tokio::test]
