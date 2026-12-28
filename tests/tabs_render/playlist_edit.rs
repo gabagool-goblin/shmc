@@ -1043,3 +1043,24 @@ async fn the_reload_after_a_refused_removal_keeps_its_error() {
     app.handle_msg(Msg::PreviewFailed { key: "p1".into() });
     assert!(app.status.contains("403"), "{}", app.status);
 }
+
+#[tokio::test]
+async fn the_picker_border_is_whole_over_wide_text() {
+    let (mut app, _plex) = writable_app().await;
+    with_playlists(&mut app);
+    queue_with_cursor(&mut app, 1, 0);
+    run_cmd(&mut app, "add");
+    app.tab = Tab::Browser;
+    app.browser.tracks.items =
+        (0..40).map(|i| Track { title: "天空の花の都".repeat(20), ..track(i) }).collect();
+    for w in 200..204 {
+        let terminal = picker_frame(&mut app, w, 30);
+        let b = terminal.backend().buffer();
+        let at = |x: u16, y: u16| b[(x, y)].symbol();
+        let titled = |y: &u16| (0..w - 1).any(|x| at(x, *y) == "A" && at(x + 1, *y) == "d");
+        let top = (0..30).find(titled).unwrap();
+        let right = (0..w).rfind(|&x| at(x, top) == "┐").unwrap();
+        let left: String = (top..top + 5).map(|y| at(right - 43, y)).collect();
+        assert_eq!(left, "┌│││└", "{w} wide");
+    }
+}

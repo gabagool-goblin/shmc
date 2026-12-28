@@ -23,6 +23,13 @@ pub(super) fn draw_playlist_picker(f: &mut Frame, app: &App, pane: Rect) {
         width,
         height,
     };
+    // A wide character cut in half by the left border would hide it
+    for y in rect.top()..rect.bottom() {
+        let cell = &mut f.buffer_mut()[(rect.x - 1, y)];
+        if theme::str_width(cell.symbol()) == 2 {
+            cell.set_symbol(" ");
+        }
+    }
     f.render_widget(Clear, rect);
     theme::paint_background(f.buffer_mut(), rect);
 
