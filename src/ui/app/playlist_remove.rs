@@ -13,6 +13,13 @@ pub(super) struct Undo {
     items: Vec<RestoreItem>,
     /// An earlier try stopped partway, so some tracks may already be back.
     again: bool,
+    running: bool,
+}
+
+/// A playlist whose tracks are being removed, with its rows as they were.
+pub(super) struct Removing {
+    playlist: String,
+    rows: Vec<Track>,
 }
 
 fn restore_items(rows: &[Track], removed: &HashSet<&str>) -> Option<Vec<RestoreItem>> {
@@ -88,10 +95,25 @@ impl App {
             return;
         }
         self.visual = None;
+        let rows = self.playlists.tracks.items.clone();
+        self.playlist_edit.removing = Some(Removing { playlist: id.clone(), rows });
         self.send_edit(PlaylistEdit::Remove { id, name, item_ids }, "removing…");
     }
 
+    pub(super) fn removing_or_undoing(&self, id: &str) -> bool {
+        self.playlist_edit.removing.as_ref().is_some_and(|r| r.playlist == id)
+            || self.playlist_edit.undo.as_ref().is_some_and(|u| u.running && u.playlist == id)
+    }
+
+    /// Undo of a removal waiting behind a failed move needs the order Plex kept.
+    pub(super) fn move_failed_before_removal(&mut self, id: &str, rows: &[Track]) {
+        if let Some(r) = self.playlist_edit.removing.as_mut().filter(|r| r.playlist == id) {
+            r.rows = rows.to_vec();
+        }
+    }
+
     pub(super) fn removed(&mut self, id: String, name: String, outcome: RemoveOutcome) {
+        let before = self.playlist_edit.removing.take().filter(|r| r.playlist == id);
         let n = outcome.removed.len();
         if n == 0 {
             if let Some(reason) = outcome.error {
@@ -102,7 +124,9 @@ impl App {
         }
         let gone: HashSet<&str> = outcome.removed.iter().map(String::as_str).collect();
         let open = self.playlists.tracks_for.as_deref() == Some(id.as_str());
-        let rows = if open {
+        let rows = if let Some(before) = &before {
+            Some(&before.rows)
+        } else if open {
             Some(&self.playlists.tracks.items)
         } else {
             self.playlists.preview_cache.get(&id)
@@ -113,14 +137,15 @@ impl App {
             cached.retain(kept);
         }
         if open {
-            let cursor = self.playlists.tracks.state.selected();
+            let kept_row = self.highlighted_playlist_row();
             self.playlists.tracks.items.retain(kept);
+            self.drop_visual(ListRef::PlItems);
             self.playlists.tracks_total = self.playlists.tracks_total.map(|t| t.saturating_sub(n));
             self.refilter(ListRef::PlItems);
-            let visible = self.vis_len(ListRef::PlItems);
-            let at = cursor.map(|c| c.min(visible.saturating_sub(1)));
-            self.playlists.tracks.state.select(at.filter(|_| visible > 0));
+            let at = self.playlist_row_of(kept_row);
+            self.playlists.tracks.state.select(at);
         }
+        self.trim_pending_move(&id, &gone);
         if let Some(p) = self.playlists.list.items.iter_mut().find(|p| p.rating_key == id) {
             p.item_count = p.item_count.map(|c| c.saturating_sub(n as u32));
             p.updated_at = Some(now_secs());
@@ -128,8 +153,13 @@ impl App {
         self.reload_playlists_after_edit();
         let can_undo = items.is_some();
         if let Some(items) = items {
-            self.playlist_edit.undo =
-                Some(Undo { playlist: id.clone(), name: name.clone(), items, again: false });
+            self.playlist_edit.undo = Some(Undo {
+                playlist: id.clone(),
+                name: name.clone(),
+                items,
+                again: false,
+                running: false,
+            });
         } else {
             self.playlist_edit.undo = None;
         }
@@ -157,7 +187,10 @@ impl App {
         if self.refuse_while_loading() || self.edit_busy() {
             return;
         }
-        if let Some(Undo { playlist, name, items, again }) = self.playlist_edit.undo.as_ref() {
+        if let Some(Undo { playlist, name, items, again, running }) =
+            self.playlist_edit.undo.as_mut()
+        {
+            *running = true;
             let edit = PlaylistEdit::Restore {
                 id: playlist.clone(),
                 name: name.clone(),
@@ -173,7 +206,7 @@ impl App {
         let undo = &mut self.playlist_edit.undo;
         let retried = undo.as_ref().is_some_and(|u| u.again);
         match undo {
-            Some(u) if outcome.error.is_some() => u.again = true,
+            Some(u) if outcome.error.is_some() => (u.again, u.running) = (true, false),
             _ => *undo = None,
         }
         let at_end = match outcome.left_at_end {

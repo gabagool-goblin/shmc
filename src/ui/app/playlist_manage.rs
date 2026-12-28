@@ -120,6 +120,7 @@ impl App {
         self.playlists.list.items.retain(|p| p.rating_key != id);
         self.playlists.preview_cache.remove(&id);
         self.forget_undo_of(&id);
+        self.forget_move_in(&id);
         if self.playlists.tracks_for.as_deref() == Some(id.as_str()) {
             self.playlists.tracks_for = None;
             self.playlists.tracks_total = None;

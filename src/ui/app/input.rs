@@ -111,7 +111,8 @@ impl App {
         if key.kind == KeyEventKind::Repeat
             && (self.pending_clear.is_some()
                 || self.has_pending_rating()
-                || self.has_playlist_question())
+                || self.has_playlist_question()
+                || (self.playlist_picker_open() && key.code == crossterm::event::KeyCode::Enter))
         {
             return;
         }

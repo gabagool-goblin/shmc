@@ -1,6 +1,6 @@
 use super::playlist_edit::{edits, open_playlist, playlist_keys, removed, writable_app, Plex};
 use super::*;
-use shmc::plex::playlist_edit::{Change, EditReply, PlaylistEdit};
+use shmc::plex::playlist_edit::{After, Change, EditReply, PlaylistEdit};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -284,10 +284,77 @@ async fn j_at_the_last_row_of_a_capped_preview_moves_nothing() {
 }
 
 #[tokio::test]
+async fn a_move_made_during_a_removal_never_names_a_removed_track() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 5);
+    keys(&mut app, "jd");
+    keys(&mut app, "kJ");
+    app.handle_msg(Msg::PlaylistMoveDue { epoch: 1 });
+    edits(&mut plex);
+    app.handle_msg(removed(&["i1"], None));
+    for (item, after) in moves(edits(&mut plex)) {
+        assert!(item != "i1" && after.as_deref() != Some("i1"), "{item} after {after:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_reload_leaves_the_open_playlist_editable() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 4);
+    keys(&mut app, "J");
+    app.handle_msg(Msg::PlaylistMoveDue { epoch: 1 });
+    app.handle_msg(moved_reply(Change::Failed("Plex returned HTTP 500".into())));
+    app.handle_msg(Msg::PreviewFailed { key: "p1".into() });
+    assert_eq!(playlist_keys(&app), ["t0", "t1", "t2", "t3"], "the unsaved order stayed");
+    edits(&mut plex);
+    keys(&mut app, "d");
+    assert_eq!(edits(&mut plex).len(), 1);
+}
+
+#[tokio::test]
 async fn quitting_says_whether_every_change_was_answered() {
     let (mut app, _plex, mut msgs) = app_with_msgs().await;
     open_playlist(&mut app, false, 4);
     assert!(app.finish_playlist_edits(&mut msgs, Duration::from_millis(50)));
     keys(&mut app, "d");
     assert!(!app.finish_playlist_edits(&mut msgs, Duration::from_millis(50)));
+}
+
+#[tokio::test]
+async fn a_second_move_of_a_track_removed_meanwhile_is_dropped() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 5);
+    keys(&mut app, "J");
+    app.handle_msg(Msg::PlaylistMoveDue { epoch: 1 });
+    keys(&mut app, "Jd");
+    edits(&mut plex);
+    app.handle_msg(moved_reply(Change::Done));
+    app.handle_msg(removed(&["i0"], None));
+    let sent = edits(&mut plex);
+    assert!(matches!(&sent[..], [PlaylistEdit::Remove { .. }]), "{sent:?}");
+}
+
+#[tokio::test]
+async fn undo_after_a_failed_move_uses_the_order_plex_has() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 4);
+    keys(&mut app, "Jd");
+    app.handle_msg(moved_reply(Change::Failed("Plex returned HTTP 500".into())));
+    app.handle_msg(removed(&["i0"], None));
+    edits(&mut plex);
+    keys(&mut app, "u");
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Restore { items, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(items[0].after, After::Top);
+}
+
+#[tokio::test]
+async fn a_range_started_during_a_failed_move_is_dropped() {
+    let (mut app, _plex) = writable_app().await;
+    open_playlist(&mut app, false, 4);
+    keys(&mut app, "J");
+    app.handle_msg(Msg::PlaylistMoveDue { epoch: 1 });
+    keys(&mut app, "v");
+    app.handle_msg(moved_reply(Change::Failed("Plex returned HTTP 500".into())));
+    assert!(app.visual.is_none());
 }

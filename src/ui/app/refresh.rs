@@ -135,8 +135,7 @@ impl App {
         let Some(open) = self.playlists.tracks_for.clone() else { return };
         if let Some(p) = self.playlists.list.items.iter().find(|p| p.rating_key == open) {
             self.playlists.tracks_total = p.item_count.map(|n| n as usize);
-            let by_item = self.playlists.focus == PlaylistsCol::Items;
-            return self.reload_open_playlist(&open, by_item);
+            return self.refresh_playlist_preview(&open);
         }
         self.playlists.tracks_for = None;
         self.playlists.tracks_total = None;

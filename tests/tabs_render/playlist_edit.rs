@@ -510,13 +510,17 @@ async fn reloading_the_open_playlist_after_an_edit_keeps_the_cursor() {
         name: "Road Trip".into(),
         outcome: RestoreOutcome { restored: 1, left_at_end: 0, error: None },
     }));
-    let tracks: Vec<Track> =
-        (0..5).map(|i| Track { playlist_item_id: Some(format!("n{i}")), ..track(i) }).collect();
+    let tracks: Vec<Track> = ["i0", "n1", "i2", "i3", "i4"]
+        .iter()
+        .enumerate()
+        .map(|(i, id)| Track { playlist_item_id: Some(id.to_string()), ..track(i) })
+        .collect();
     app.handle_msg(Msg::PlaylistItemsLoaded { rating_key: "p1".into(), tracks: tracks.clone() });
     assert_eq!(app.playlists.tracks.state.selected(), Some(3));
-    app.playlists.tracks_for = Some("p1".into());
     app.handle_msg(Msg::PlaylistItemsLoaded { rating_key: "p1".into(), tracks });
-    assert_eq!(app.playlists.tracks.state.selected(), Some(0), "a plain load starts at the top");
+    app.handle_msg(Msg::PreviewFailed { key: "p1".into() });
+    assert_eq!(app.playlists.tracks_for.as_deref(), Some("p1"));
+    assert_eq!(app.playlists.tracks.state.selected(), Some(3), "a second reload moved it");
 }
 
 fn renamed_reply(id: &str, title: &str, outcome: Change) -> Msg {
@@ -923,6 +927,80 @@ async fn a_put_back_that_stopped_partway_can_be_tried_again() {
 }
 
 #[tokio::test]
+async fn the_cursor_stays_on_its_track_when_rows_above_are_removed() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 8);
+    keys(&mut app, "djjjj");
+    assert_eq!(edits(&mut plex).len(), 1);
+    app.handle_msg(removed(&["i0"], None));
+    keys(&mut app, "d");
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Remove { item_ids, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(item_ids, &["i4"]);
+}
+
+#[tokio::test]
+async fn a_range_started_during_a_removal_is_dropped() {
+    let (mut app, _plex) = writable_app().await;
+    open_playlist(&mut app, false, 8);
+    keys(&mut app, "djjjjv");
+    app.handle_msg(removed(&["i0"], None));
+    assert!(app.visual.is_none());
+}
+
+#[tokio::test]
+async fn the_cursor_moved_during_a_reload_stays_where_it_is() {
+    let (mut app, _plex) = writable_app().await;
+    open_playlist(&mut app, false, 8);
+    let tracks = app.playlists.tracks.items.clone();
+    app.handle_msg(restored(1, 0, None));
+    keys(&mut app, "jjjjj");
+    app.handle_msg(Msg::PlaylistItemsLoaded { rating_key: "p1".into(), tracks });
+    assert_eq!(app.playlists.tracks.state.selected(), Some(5));
+}
+
+#[tokio::test]
+async fn a_reload_during_a_removal_keeps_every_removed_track_for_undo() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 6);
+    let rows = app.playlists.tracks.items.clone();
+    keys(&mut app, "jvjjd");
+    assert_eq!(edits(&mut plex).len(), 1);
+    let half = rows.iter().filter(|t| t.rating_key != "t1").cloned().collect();
+    app.handle_msg(Msg::PlaylistItemsLoaded { rating_key: "p1".into(), tracks: half });
+    app.handle_msg(removed(&["i1", "i2", "i3"], None));
+    keys(&mut app, "u");
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Restore { items, .. }] = &sent[..] else { panic!("{sent:?}") };
+    let back: Vec<&str> = items.iter().map(|i| i.key.as_str()).collect();
+    assert_eq!(back, ["t1", "t2", "t3"]);
+}
+
+#[tokio::test]
+async fn the_picker_stays_on_its_playlist_when_a_move_is_saved() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 4);
+    app.playlists
+        .list
+        .items
+        .push(Playlist { updated_at: Some(50), ..listed_playlist("p2", "Night Drive", 5) });
+    keys(&mut app, "J");
+    app.handle_msg(Msg::PlaylistMoveDue { epoch: 1 });
+    run_cmd(&mut app, "add");
+    assert_eq!(labels(&app)[1], "Night Drive");
+    app.handle_msg(Msg::PlaylistEdited(EditReply::Moved {
+        id: "p1".into(),
+        name: "Road Trip".into(),
+        outcome: Change::Done,
+    }));
+    edits(&mut plex);
+    app.handle_msg(enter());
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Add { id, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(id, "p2");
+}
+
+#[tokio::test]
 async fn an_undo_tried_again_reads_the_counts_from_plex() {
     let (mut app, mut plex) = writable_app().await;
     open_playlist(&mut app, false, 7);
@@ -933,4 +1011,35 @@ async fn an_undo_tried_again_reads_the_counts_from_plex() {
     sent(&mut plex);
     app.handle_msg(restored(2, 0, None));
     assert!(sent(&mut plex).iter().any(|c| matches!(c, PlexCmd::LoadPlaylists { .. })));
+}
+
+#[tokio::test]
+async fn a_move_waits_for_a_running_undo() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 7);
+    app.handle_msg(removed(&["i1", "i2"], None));
+    keys(&mut app, "u");
+    let before = playlist_keys(&app);
+    keys(&mut app, "J");
+    assert_eq!(playlist_keys(&app), before);
+    app.handle_msg(restored(1, 1, Some("Plex returned HTTP 500")));
+    edits(&mut plex);
+    keys(&mut app, "u");
+    let sent = edits(&mut plex);
+    assert!(matches!(&sent[..], [PlaylistEdit::Restore { again: true, .. }]), "{sent:?}");
+}
+
+#[tokio::test]
+async fn the_reload_after_a_refused_removal_keeps_its_error() {
+    let (mut app, _plex) = writable_app().await;
+    app.ui.preview_tracks = 4;
+    open_playlist(&mut app, false, 8);
+    app.playlists.tracks.items.truncate(4);
+    let tracks = app.playlists.tracks.items.clone();
+    keys(&mut app, "d");
+    app.handle_msg(removed(&[], Some("Plex returned HTTP 403")));
+    app.handle_msg(Msg::PlaylistItemsLoaded { rating_key: "p1".into(), tracks });
+    assert!(app.status_error && app.status.contains("403"), "{}", app.status);
+    app.handle_msg(Msg::PreviewFailed { key: "p1".into() });
+    assert!(app.status.contains("403"), "{}", app.status);
 }
