@@ -247,11 +247,11 @@ async fn hints_name_rebound_keys() {
         vec![listed_playlist("p0", "A", 5000), listed_playlist("p1", "B", 5000)];
     app.playlists.list.state.select(Some(0));
     let frame = render(&mut app, 120, 30);
-    assert!(frame.contains("Z adds it"), "{frame}");
+    assert!(frame.contains("Z plays it"), "{frame}");
     app.playlists.preview_cache.insert("p1".into(), (0..3).map(track).collect());
     app.handle_msg(key('j'));
     assert!(app.status.contains("preview:"), "{:?}", app.status);
-    assert!(app.status.contains("Z adds all"), "{:?}", app.status);
+    assert!(app.status.contains("Z plays all"), "{:?}", app.status);
 }
 
 #[tokio::test]

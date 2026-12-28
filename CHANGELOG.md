@@ -35,6 +35,7 @@ All notable changes to shmc are documented here. The format follows
 - In the Browser, `Right` on an artist asks Plex again after its albums failed to load.
 - Alt with a letter no longer runs that letter's action.
 - Text can be pasted into the `:` command line.
+- The Playlists tab says that `Enter` plays a playlist, not that it adds it.
 
 ## 0.5.0 — 2026-12-13
 
