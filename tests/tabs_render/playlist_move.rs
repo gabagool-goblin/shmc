@@ -373,3 +373,21 @@ async fn a_move_after_a_track_removed_meanwhile_is_still_sent_from_another_playl
     app.handle_msg(removed(&["i2"], None));
     assert_eq!(moves(edits(&mut plex)), [move_of("i0", Some("i1"))]);
 }
+
+#[tokio::test]
+async fn quitting_says_when_plex_refused_the_last_change() {
+    let (mut app, _plex) = writable_app().await;
+    app.queue.items = vec![track(0)];
+    app.queue.state.select(Some(0));
+    app.tab = Tab::Queue;
+    app.ui.rating_style = shmc::config::RatingStyle::One;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    keys(&mut app, "r");
+    tx.send(Msg::RatingFailed { rating_key: "t0".into(), error: "HTTP 500".into() }).unwrap();
+    assert!(!app.finish_playlist_edits(&mut rx, Duration::from_millis(300)));
+    keys(&mut app, "rrr");
+    tx.send(Msg::RatingFailed { rating_key: "t0".into(), error: "HTTP 500".into() }).unwrap();
+    let title = "Starfall!".into();
+    tx.send(Msg::Rated { rating_key: "t0".into(), rating: Some(10), title }).unwrap();
+    assert!(app.finish_playlist_edits(&mut rx, Duration::from_millis(300)));
+}
