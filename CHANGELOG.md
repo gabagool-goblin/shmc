@@ -14,6 +14,7 @@ All notable changes to shmc are documented here. The format follows
 - Enter on a track in Search keeps the queue and shows an error when the rest of its album cannot be loaded; it used to play only that track.
 - When Plex cannot be reached, `m` shows the error, not "no similar tracks".
 - Radio, similar tracks and Sonic Adventure are no longer refused when the server does not list its Plex Pass features.
+- Covers up to about 6000 × 6000 pixels are shown.
 
 ## 0.5.1 — 2026-12-28
 
