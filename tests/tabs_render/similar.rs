@@ -258,8 +258,13 @@ async fn found_albums_replace_the_search_results() {
 
 #[tokio::test]
 async fn empty_outcomes_leave_the_tab_and_the_list_alone() {
-    for outcome in [SimilarOutcome::NoSonic, SimilarOutcome::NotAnalysed, SimilarOutcome::NoneFound]
-    {
+    for outcome in [
+        SimilarOutcome::NoSonic,
+        SimilarOutcome::NotAnalysed,
+        SimilarOutcome::NoneFound,
+        SimilarOutcome::Failed("HTTP 500".into()),
+    ] {
+        let failed = matches!(outcome, SimilarOutcome::Failed(_));
         let (mut app, _plex) = on_queue().await;
         let mut state = TableState::default();
         state.select(Some(0));
@@ -275,6 +280,7 @@ async fn empty_outcomes_leave_the_tab_and_the_list_alone() {
         app.handle_msg(Msg::SimilarLoaded { key: "t2".into(), label: "x".into(), outcome });
         assert_eq!(app.tab, Tab::Queue);
         assert_eq!(app.search.detail.as_ref().map(|d| d.key.as_str()), Some("al1"));
+        assert_eq!(app.status_error, failed);
         assert!(app.search.list_request.is_none());
     }
 }
