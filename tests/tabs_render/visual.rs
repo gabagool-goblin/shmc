@@ -316,3 +316,17 @@ async fn g_letter_in_visual_jumps_not_adds() {
     assert!(app.queue.items.is_empty());
     assert!(app.visual.is_some());
 }
+
+#[tokio::test]
+async fn g_letter_in_queue_visual_jumps_not_removes() {
+    let mut app = new_app().await;
+    app.tab = Tab::Queue;
+    app.queue.items = (0..6).map(track).collect();
+    app.queue.items[4].title = "Dusk".into();
+    app.queue.state.select(Some(0));
+    keys(&mut app, "vjgd");
+    assert_eq!(app.queue.items.len(), 6);
+    assert_eq!(app.queue.state.selected(), Some(4));
+    keys(&mut app, "d");
+    assert_eq!(queue_keys(&app), ["t5"]);
+}

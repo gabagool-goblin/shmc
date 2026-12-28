@@ -2,6 +2,7 @@ use super::{
     move_sel, App, BrowserCol, ListRef, Pane, PendingGoto, PlaylistsCol, PlexCmd, Row, SelState,
     Tab,
 };
+use crate::plex::HitKind;
 use crate::ui::filter::{self, ListFilter};
 use crate::ui::keymap::{Act, KeyCtx};
 use crate::ui::scroll::{self, ScrollId};
@@ -81,7 +82,6 @@ impl App {
     }
 
     pub(super) fn reveal_search(&mut self) {
-        use crate::plex::HitKind;
         if let Some(d) = self.search.detail.as_ref() {
             let Some(t) = d.state.selected().and_then(|i| d.tracks.get(i)) else { return };
             // The track's own album: a similar list's key is the seed track.
@@ -502,6 +502,7 @@ impl App {
             Some(vi) => {
                 self.with_sel(|st, _| st.select(Some(vi)));
                 self.transient(format!("jump: {}", needle.to_uppercase()));
+                self.pause_queue_follow();
             }
             None => self.transient(format!("no row starts with {}", needle.to_uppercase())),
         }
@@ -515,7 +516,10 @@ impl App {
             ListRef::BTracks => self.browser.tracks.items.get(real).map(|t| t.title.as_str()),
             ListRef::PlList => self.playlists.list.items.get(real).map(|p| p.title.as_str()),
             ListRef::PlItems => self.playlists.tracks.items.get(real).map(|t| t.title.as_str()),
-            ListRef::Search => self.search.hits.get(real).map(|h| h.title.as_str()),
+            ListRef::Search => self.search.hits.get(real).map(|h| match h.kind {
+                HitKind::Artist => h.artist.as_str(),
+                HitKind::Album | HitKind::Track => h.title.as_str(),
+            }),
             ListRef::SearchDetail => self
                 .search
                 .detail
@@ -607,7 +611,7 @@ impl App {
                     .search
                     .hits
                     .iter()
-                    .position(|h| h.kind == crate::plex::HitKind::Track && h.rating_key == key);
+                    .position(|h| h.kind == HitKind::Track && h.rating_key == key);
                 if let Some(p) = hit {
                     self.search.state.select(Some(p));
                     if center {

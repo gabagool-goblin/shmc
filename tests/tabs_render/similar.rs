@@ -537,3 +537,21 @@ async fn the_way_back_keeps_its_first_tab() {
     }
     assert_eq!(app.tab, Tab::Browser);
 }
+
+#[tokio::test]
+async fn g_letter_finds_artists_in_search() {
+    let (mut app, _plex) = on_browser().await;
+    app.tab = Tab::Search;
+    app.search.hits = ["Alder", "Birch"]
+        .map(|name| SearchHit {
+            kind: HitKind::Artist,
+            title: String::new(),
+            artist: name.into(),
+            ..album_hit("ar9", "")
+        })
+        .into();
+    app.search.state.select(Some(0));
+    app.handle_msg(key('g'));
+    app.handle_msg(key('b'));
+    assert_eq!(app.search.state.selected(), Some(1));
+}

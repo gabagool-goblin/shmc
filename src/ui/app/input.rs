@@ -198,8 +198,11 @@ impl App {
 
         let id = keymap::key_id(&key);
         let ctx = self.key_ctx();
+        let after_g = std::mem::take(&mut self.pending_g);
+        let letter = id.chars().next().filter(|c| id.chars().count() == 1 && c.is_alphabetic());
+        let jumping = after_g && letter.is_some();
 
-        if let Some(v) = self.visual.filter(|v| v.list != ListRef::Queue && !self.pending_g) {
+        if let Some(v) = self.visual.filter(|v| v.list != ListRef::Queue && !jumping) {
             if v.list != self.active_list() {
                 self.visual = None;
             } else if id == "Esc" {
@@ -243,7 +246,7 @@ impl App {
             }
         }
 
-        if self.visual.is_some() && self.tab == Tab::Queue {
+        if self.visual.is_some() && self.tab == Tab::Queue && !jumping {
             if id == "Esc" {
                 self.visual = None;
                 return;
@@ -275,8 +278,7 @@ impl App {
         }
 
         // `gg` only where a lone `g` is unbound
-        if self.pending_g {
-            self.pending_g = false;
+        if after_g {
             if ctx == KeyCtx::Browser {
                 self.pending_goto = None;
             }
@@ -286,11 +288,9 @@ impl App {
                 }
                 return;
             }
-            if let Some(c) = id.chars().next().filter(|_| id.chars().count() == 1) {
-                if c.is_alphabetic() {
-                    self.jump_to_letter(c);
-                    return;
-                }
+            if let Some(c) = letter {
+                self.jump_to_letter(c);
+                return;
             }
         }
         if id == "g" && self.keymap.lookup(ctx, "g").is_none() {
