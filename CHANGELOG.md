@@ -31,6 +31,8 @@ All notable changes to shmc are documented here. The format follows
 - shmc no longer crashes when another artist is opened in the Browser while an album's tracks are filtered.
 - In the Queue, `g` and a letter no longer removes the rows selected with `v`, and the cursor stays there when the track changes. In Search, it finds artists too.
 - A list that loads slowly no longer interrupts typing in a search or filter, and slow search results no longer replace a newer list.
+- Clearing a filter keeps the highlighted row, and going back into an open album keeps the place in it.
+- In the Browser, `Right` on an artist asks Plex again after its albums failed to load.
 
 ## 0.5.0 — 2026-12-13
 

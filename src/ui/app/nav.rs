@@ -1,6 +1,6 @@
 use super::{
-    move_sel, App, BrowserCol, ListRef, Pane, PendingGoto, PlaylistsCol, PlexCmd, Row, SelState,
-    Tab,
+    move_sel, App, Browser, BrowserCol, ListRef, Pane, PendingGoto, PlaylistsCol, PlexCmd, Row,
+    SelState, Tab,
 };
 use crate::plex::HitKind;
 use crate::ui::filter::{self, ListFilter};
@@ -41,6 +41,25 @@ fn scope_label(l: ListRef) -> &'static str {
     }
 }
 
+impl Browser {
+    fn albums_open(&self, artist_key: &str) -> bool {
+        self.albums_for.as_deref() == Some(artist_key) && !self.albums_failed
+    }
+
+    fn tracks_open(&self, album_key: &str) -> bool {
+        self.tracks_for.as_deref() == Some(album_key) && !self.tracks_failed
+    }
+
+    pub(super) fn load_failed(&mut self, key: &str) {
+        if self.albums_for.as_deref() == Some(key) {
+            self.albums_failed = self.albums.items.is_empty();
+        }
+        if self.tracks_for.as_deref() == Some(key) {
+            self.tracks_failed = self.tracks.items.is_empty();
+        }
+    }
+}
+
 impl App {
     pub fn load_albums(&mut self, artist_key: String) {
         self.browser.albums_for = Some(artist_key.clone());
@@ -48,12 +67,14 @@ impl App {
         self.browser.tracks.clear();
         self.drop_visual(ListRef::BTracks);
         self.browser.tracks_for = None;
+        self.browser.albums_failed = false;
         let _ = self.plex.tx.send(PlexCmd::LoadAlbums(artist_key));
     }
 
     pub fn load_tracks(&mut self, album_key: String) {
         self.browser.tracks_for = Some(album_key.clone());
         self.browser.tracks.clear();
+        self.browser.tracks_failed = false;
         self.drop_visual(ListRef::BTracks);
         let _ = self.plex.tx.send(PlexCmd::LoadTracks(album_key));
     }
@@ -401,7 +422,7 @@ impl App {
             }
             Tab::Discover => self.discover_column_left(),
             Tab::Playlists if self.playlists.focus == PlaylistsCol::Items => {
-                self.playlists.tracks.filter.clear();
+                self.close_filter();
                 self.playlists.focus = PlaylistsCol::List;
             }
             _ => {}
@@ -414,7 +435,7 @@ impl App {
                 BrowserCol::Artists => {
                     let Some(real) = self.real_at(ListRef::BArtists) else { return };
                     let Some(a) = self.browser.artists.items.get(real) else { return };
-                    if self.browser.albums_for.as_deref() == Some(a.rating_key.as_str()) {
+                    if self.browser.albums_open(&a.rating_key) {
                         self.browser.focus = BrowserCol::Albums;
                     } else {
                         self.activate();
@@ -425,7 +446,9 @@ impl App {
                         if let Some(album) = self.browser.albums.items.get(real) {
                             let key = album.rating_key.clone();
                             self.browser.focus = BrowserCol::Tracks;
-                            self.load_tracks(key);
+                            if !self.browser.tracks_open(&key) {
+                                self.load_tracks(key);
+                            }
                         }
                     }
                 }
@@ -633,15 +656,15 @@ impl App {
         match self.tab {
             Tab::Browser => match self.browser.focus {
                 BrowserCol::Tracks => {
-                    self.browser.tracks.filter.clear();
+                    self.close_filter();
                     self.browser.focus = BrowserCol::Albums;
                 }
                 BrowserCol::Albums => {
-                    self.browser.albums.filter.clear();
+                    self.close_filter();
                     self.browser.focus = BrowserCol::Artists;
                 }
                 BrowserCol::Artists => {
-                    self.browser.artists.filter.clear();
+                    self.close_filter();
                     self.goto_tab(Tab::Queue);
                 }
             },

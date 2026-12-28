@@ -297,6 +297,9 @@ pub struct Browser {
     pub focus: BrowserCol,
     pub albums_for: Option<String>,
     pub tracks_for: Option<String>,
+    /// The open artist's albums failed to load and none are shown.
+    albums_failed: bool,
+    tracks_failed: bool,
     pub release_types: Option<HashMap<String, ReleaseType>>,
 }
 
@@ -316,6 +319,8 @@ impl Default for Browser {
             focus: BrowserCol::Artists,
             albums_for: None,
             tracks_for: None,
+            albums_failed: false,
+            tracks_failed: false,
             release_types: None,
         }
     }
@@ -382,11 +387,11 @@ pub struct SearchState {
     pub history: Vec<String>,
     history_pos: Option<usize>,
     pub list_request: Option<ListRequest>,
+    /// List replies that arrived while text was being typed.
+    held: Vec<Msg>,
     /// Set while `hits` are a similar albums or artists list, not a search result.
     pub similar: Option<SimilarHits>,
     /// What Esc steps back through, oldest first.
-    /// List replies that arrived while text was being typed.
-    held: Vec<Msg>,
     pub back: Vec<SearchBack>,
     pub detail: Option<SearchDetail>,
 }

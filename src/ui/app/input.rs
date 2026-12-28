@@ -380,16 +380,11 @@ impl App {
             }
             KeyCode::Backspace => {
                 let l = self.active_list();
-                let became_empty = match self.filter_mut(l) {
-                    Some(f) => {
-                        f.text.pop();
-                        f.text.is_empty()
-                    }
-                    None => false,
-                };
-                if became_empty {
+                let Some(f) = self.filter_mut(l) else { return };
+                if f.text.chars().count() <= 1 {
                     self.close_filter();
                 } else {
+                    f.text.pop();
                     self.refilter_active_and_reset();
                 }
             }
@@ -421,7 +416,7 @@ impl App {
     }
 
     /// Clears the filter but keeps the cursor on the same underlying item.
-    fn close_filter(&mut self) {
+    pub(super) fn close_filter(&mut self) {
         let l = self.active_list();
         let total = self.total_len(l);
         let cursor = self.cursor_of(l).unwrap_or(0);

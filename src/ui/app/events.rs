@@ -283,6 +283,7 @@ impl App {
             }
             Msg::LoadFailed { key, error } => {
                 tracing::error!(error);
+                self.browser.load_failed(&key);
                 let serves_jump = matches!(
                     &self.pending_goto,
                     Some(p) if p.artist_key == key || p.album_key.as_deref() == Some(key.as_str())

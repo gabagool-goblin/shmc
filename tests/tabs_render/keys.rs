@@ -588,6 +588,19 @@ async fn o_finds_the_playing_track_in_discover_and_search() {
 }
 
 #[tokio::test]
+async fn emptying_a_filter_keeps_the_highlighted_row() {
+    let mut app = new_app().await;
+    app.tab = Tab::Queue;
+    app.queue.items = (0..9).map(track).collect();
+    app.queue.state.select(Some(0));
+    app.handle_msg(key('/'));
+    app.handle_msg(key('7'));
+    app.handle_msg(key_code(KeyCode::Backspace));
+    assert!(app.filter_typing().is_none());
+    assert_eq!(app.queue.state.selected(), Some(7));
+}
+
+#[tokio::test]
 async fn g_letter_in_the_queue_pauses_follow() {
     let mut app = new_app().await;
     app.tab = Tab::Queue;

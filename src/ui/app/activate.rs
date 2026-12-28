@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 impl App {
-    /// Bounded and debounced, so a huge playlist is not fetched whole.
     pub(super) fn preview_playlist(&mut self) {
         if self.tab != Tab::Playlists
             || self.playlists.focus != PlaylistsCol::List
@@ -71,7 +70,6 @@ impl App {
         let _ = self.plex.tx.send(PlexCmd::LoadPlaylistPreview { key, size });
     }
 
-    /// The status line is the only place the preview cap shows.
     pub(super) fn announce_preview_cap(&mut self) {
         if self.tab != Tab::Playlists {
             return;
@@ -213,7 +211,7 @@ impl App {
         self.queue_playlist_track(key, name, total, real, &t, action);
     }
 
-    /// Enter. Albums drill with Right/l so Enter can play at once.
+    /// Enter.
     pub(super) fn activate(&mut self) {
         match self.active_list() {
             ListRef::Queue => {
@@ -225,7 +223,7 @@ impl App {
                 let Some(real) = self.real_at(ListRef::BArtists) else { return };
                 let Some(a) = self.browser.artists.items.get(real) else { return };
                 let key = a.rating_key.clone();
-                self.browser.artists.filter.clear();
+                self.close_filter();
                 self.browser.focus = BrowserCol::Albums;
                 self.load_albums(key);
             }
