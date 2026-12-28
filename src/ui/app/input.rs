@@ -324,7 +324,7 @@ impl App {
                             self.search.history.remove(0);
                         }
                     }
-                    self.search.last_query = q.clone();
+                    self.search.awaited_query = Some(q.clone());
                     self.set_search_detail(None);
                     self.search.clear_list_request();
                     let _ = self.plex.tx.send(PlexCmd::Search(q));

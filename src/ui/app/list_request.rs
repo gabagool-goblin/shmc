@@ -1,6 +1,6 @@
 //! The one request whose reply may still open the Search tab's list.
 
-use super::{SearchState, SimilarKind, Tab};
+use super::{App, Msg, SearchState, SimilarKind, Tab};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListKind {
@@ -34,5 +34,35 @@ impl SearchState {
         wanted: impl Fn(ListKind) -> bool,
     ) -> Option<ListRequest> {
         self.list_request.take_if(|r| r.key == key && wanted(r.kind))
+    }
+}
+
+impl App {
+    fn typing_text(&self) -> bool {
+        self.search.focused || self.filter(self.active_list()).is_some_and(|f| f.typing)
+    }
+
+    /// Keeps back a reply that would open a list over text being typed.
+    pub(super) fn hold_list(&mut self, msg: Msg) -> Option<Msg> {
+        let opens = matches!(
+            msg,
+            Msg::SearchAlbumLoaded { .. }
+                | Msg::SimilarLoaded { .. }
+                | Msg::RadioLoaded { .. }
+                | Msg::AdventureBuilt { .. }
+        );
+        if opens && self.typing_text() {
+            self.search.held.push(msg);
+            return None;
+        }
+        Some(msg)
+    }
+
+    pub(super) fn release_lists(&mut self) {
+        if !self.typing_text() {
+            for msg in std::mem::take(&mut self.search.held) {
+                self.handle_msg(msg);
+            }
+        }
     }
 }

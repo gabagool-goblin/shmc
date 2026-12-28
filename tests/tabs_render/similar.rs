@@ -469,7 +469,7 @@ async fn a_new_search_clears_the_way_back() {
     let (mut app, _plex) = on_browser().await;
     app.handle_msg(key('m'));
     app.handle_msg(found_albums("al1"));
-    app.search.last_query = "tides".into();
+    app.search.awaited_query = Some("tides".into());
     app.handle_msg(Msg::SearchResults {
         query: "tides".into(),
         hits: vec![album_hit("al5", "Low Tides")],
@@ -535,6 +535,70 @@ async fn the_way_back_keeps_its_first_tab() {
             app.handle_msg(key_code(KeyCode::Esc));
         }
     }
+    assert_eq!(app.tab, Tab::Browser);
+}
+
+#[tokio::test]
+async fn a_late_list_does_not_interrupt_typing() {
+    let (mut app, _plex) = on_browser().await;
+    app.handle_msg(key('m'));
+    app.handle_msg(key('/'));
+    app.handle_msg(found_albums("al1"));
+    assert_eq!(app.tab, Tab::Browser);
+    assert!(app.filter_typing().is_some());
+
+    app.handle_msg(key_code(KeyCode::Esc));
+    assert_eq!(app.tab, Tab::Search, "it opens once the typing is done");
+    assert_eq!(app.search.hits.len(), 3);
+
+    run_cmd(&mut app, "browser");
+    app.handle_msg(key('m'));
+    run_cmd(&mut app, "search");
+    app.handle_msg(found_albums("al1"));
+    assert!(app.search.focused);
+    app.handle_msg(key('x'));
+    app.handle_msg(enter());
+    assert!(app.search.back.is_empty(), "a new search drops it");
+}
+
+#[tokio::test]
+async fn a_search_and_a_list_asked_for_after_it_both_arrive() {
+    let (mut app, _plex) = on_browser().await;
+    for found_none in [true, false] {
+        run_cmd(&mut app, "search");
+        app.handle_msg(key('x'));
+        app.handle_msg(enter());
+        run_cmd(&mut app, "browser");
+        app.handle_msg(key('m'));
+        if found_none {
+            app.handle_msg(Msg::SimilarLoaded {
+                key: "al1".into(),
+                label: String::new(),
+                outcome: SimilarOutcome::NoneFound,
+            });
+        }
+        let query = app.search.input.clone();
+        app.handle_msg(Msg::SearchResults { query, hits: vec![album_hit("al9", "Tides")] });
+        assert_eq!(app.search.hits.len(), 1);
+        if !found_none {
+            app.handle_msg(found_albums("al1"));
+            assert_eq!((app.tab, app.search.hits.len()), (Tab::Search, 3));
+        }
+    }
+}
+
+#[tokio::test]
+async fn late_search_results_do_not_replace_a_newer_list() {
+    let (mut app, _plex) = on_browser().await;
+    run_cmd(&mut app, "search");
+    app.handle_msg(key('x'));
+    app.handle_msg(enter());
+    run_cmd(&mut app, "browser");
+    app.handle_msg(key('m'));
+    app.handle_msg(found_albums("al1"));
+    app.handle_msg(Msg::SearchResults { query: "x".into(), hits: vec![] });
+    assert_eq!(app.search.hits.len(), 3);
+    app.handle_msg(key_code(KeyCode::Esc));
     assert_eq!(app.tab, Tab::Browser);
 }
 

@@ -30,6 +30,7 @@ All notable changes to shmc are documented here. The format follows
 - Saving in `shmc config` no longer says that every change waits for the next start; it names the settings that do.
 - shmc no longer crashes when another artist is opened in the Browser while an album's tracks are filtered.
 - In the Queue, `g` and a letter no longer removes the rows selected with `v`, and the cursor stays there when the track changes. In Search, it finds artists too.
+- A list that loads slowly no longer interrupts typing in a search or filter, and slow search results no longer replace a newer list.
 
 ## 0.5.0 — 2026-12-13
 
