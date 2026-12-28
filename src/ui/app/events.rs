@@ -449,6 +449,7 @@ impl App {
             }
             MpvEvent::StartFile => self.awaits_start = false,
             MpvEvent::Shutdown => {
+                self.keep_place();
                 self.report_stop();
                 self.transient_err("mpv exited".into());
                 self.stopped = true;

@@ -68,6 +68,8 @@ const AUTOSAVE_EVERY: Duration = Duration::from_secs(30);
 #[derive(Debug, Default)]
 pub(super) struct Autosave {
     due: Option<Instant>,
+    /// The queue as it was when mpv went away.
+    at_exit: Option<SavedQueue>,
     written: Option<SavedQueue>,
 }
 
@@ -132,7 +134,12 @@ impl App {
     }
 
     pub fn save_queue(&self, path: &Path) {
-        let _ = self.store_queue(path, &self.saved_queue());
+        let saved = self.autosave.at_exit.clone().unwrap_or_else(|| self.saved_queue());
+        let _ = self.store_queue(path, &saved);
+    }
+
+    pub(super) fn keep_place(&mut self) {
+        self.autosave.at_exit = Some(self.saved_queue());
     }
 
     /// The file to save to once `ui.restore_queue` is `enabled`; turning it off removes the file.
