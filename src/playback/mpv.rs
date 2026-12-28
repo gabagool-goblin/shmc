@@ -598,7 +598,12 @@ fn socket_path_from(run_dir: std::io::Result<PathBuf>) -> Result<PathBuf> {
         anyhow::anyhow!("cannot create a private directory for the mpv socket: {e}")
     })?;
     remove_stale_sockets(&dir, STALE_SOCKET_MAX_AGE);
-    Ok(dir.join(format!("shmc-mpv-{}-{}.sock", std::process::id(), nonce())))
+    static SPAWNED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SPAWNED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let sock = dir.join(format!("shmc-mpv-{}-{n}.sock", std::process::id()));
+    std::os::unix::net::SocketAddr::from_pathname(&sock)
+        .with_context(|| format!("cannot use {} as mpv's socket", sock.display()))?;
+    Ok(sock)
 }
 
 /// mpv creates the socket node a moment before `listen()`; a second shmc
@@ -848,6 +853,14 @@ mod tests {
             format!("{err:#}").contains("cannot create a private directory for the mpv socket"),
             "{err:#}"
         );
+    }
+
+    #[test]
+    fn a_path_too_long_for_a_socket_is_reported() {
+        let dir = |n: usize| PathBuf::from(format!("/{}", "d".repeat(n)));
+        assert!(socket_path_from(Ok(dir(75))).is_ok());
+        let err = socket_path_from(Ok(dir(120))).unwrap_err();
+        assert!(format!("{err:#}").contains("as mpv's socket"), "{err:#}");
     }
 
     #[test]
