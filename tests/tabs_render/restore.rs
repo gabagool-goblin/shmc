@@ -295,6 +295,49 @@ async fn turning_restore_queue_off_and_on_saves_the_queue_again() {
 }
 
 #[tokio::test]
+async fn a_track_still_loading_is_saved_at_its_start() {
+    let mut app = new_app().await;
+    app.queue.items = (0..3).map(track).collect();
+    app.current = Some(0);
+    app.stopped = false;
+    app.position = 180.0;
+    app.handle_msg(playlist_pos(1));
+    app.handle_msg(Msg::Mpv(MpvEvent::StartFile));
+    assert_eq!(app.saved_queue().position, 0.0);
+
+    app.position = 180.0;
+    app.play_queue_index(2);
+    assert_eq!(app.saved_queue().position, 0.0);
+}
+
+#[tokio::test]
+async fn a_playing_track_that_changes_rows_keeps_its_position() {
+    let mut app = new_app().await;
+    app.queue.items = (0..3).map(track).collect();
+    app.current = Some(2);
+    app.stopped = false;
+    app.position = 180.0;
+    app.handle_msg(playlist_pos(1));
+    app.handle_msg(playlist_pos(2));
+    assert_eq!(app.saved_queue().position, 180.0);
+}
+
+#[tokio::test]
+async fn a_restored_position_is_kept_until_the_track_loads() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    app.restore_queue(saved(&[1, 2], Some(1), 42.0));
+    let (seq, saved) = last_sent(&mut plex, |cmd| match cmd {
+        PlexCmd::RestoreQueue { seq, saved } => Some((seq, saved)),
+        _ => None,
+    })
+    .unwrap();
+    let tracks = vec![track(1), track(2)];
+    app.handle_msg(reply(seq, QueueOutcome::Restored { tracks, saved }));
+    app.handle_msg(Msg::Mpv(MpvEvent::StartFile));
+    assert_eq!(app.saved_queue().position, 42.0);
+}
+
+#[tokio::test]
 async fn the_place_in_the_queue_is_kept_when_mpv_exits() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("queue.json");

@@ -299,6 +299,7 @@ impl App {
         self.cancel_resume();
         let _ = self.mpv.tx.send(MpvCmd::PlayIndex(idx));
         self.awaits_start = true;
+        self.position = 0.0;
         self.current = Some(idx);
         self.expect_pos = None;
         self.stopped = false;

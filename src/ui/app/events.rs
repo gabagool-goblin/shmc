@@ -448,7 +448,10 @@ impl App {
                     }
                 }
             }
-            MpvEvent::StartFile => self.awaits_start = false,
+            MpvEvent::StartFile => {
+                self.awaits_start = false;
+                self.position = self.restored_position().unwrap_or(0.0);
+            }
             MpvEvent::Shutdown => {
                 self.keep_place();
                 self.report_stop();

@@ -260,9 +260,16 @@ impl App {
         self.transient(msg);
     }
 
+    /// Set until the restored track loads.
+    pub(super) fn restored_position(&self) -> Option<f64> {
+        let (key, position) = self.restore.seek.as_ref()?;
+        (self.current_track()?.rating_key == *key).then_some(*position)
+    }
+
     pub(super) fn seek_restored(&mut self) {
-        let Some((key, position)) = self.restore.seek.take() else { return };
-        if self.current_track().is_some_and(|t| t.rating_key == key) {
+        let position = self.restored_position();
+        self.restore.seek = None;
+        if let Some(position) = position {
             let _ = self.mpv.tx.send(MpvCmd::SeekAbs(position));
         }
     }
