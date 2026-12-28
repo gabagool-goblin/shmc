@@ -33,6 +33,7 @@ All notable changes to shmc are documented here. The format follows
 - A list that loads slowly no longer interrupts typing in a search or filter, and slow search results no longer replace a newer list.
 - Clearing a filter keeps the highlighted row, and going back into an open album keeps the place in it.
 - In the Browser, `Right` on an artist asks Plex again after its albums failed to load.
+- Alt with a letter no longer runs that letter's action.
 
 ## 0.5.0 — 2026-12-13
 

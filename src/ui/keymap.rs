@@ -1,5 +1,4 @@
-//! The one table of (context, key) -> action: the shipped defaults and the
-//! runtime keymap built from `[keys]`, so dispatch and Help cannot drift.
+//! The default keys, and the keymap built from them and `[keys]`.
 
 use crate::config::KeyTable;
 use crate::ui::app::Tab;
@@ -634,6 +633,8 @@ pub fn key_id(key: &KeyEvent) -> String {
         }
     }
     match key.code {
+        // crossterm reads Esc and a letter that arrive together as Alt
+        KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::ALT) => String::new(),
         KeyCode::Char(' ') => "Space".into(),
         KeyCode::Char(c) => c.to_string(),
         KeyCode::Enter => "Enter".into(),
