@@ -588,6 +588,16 @@ async fn o_finds_the_playing_track_in_discover_and_search() {
 }
 
 #[tokio::test]
+async fn alt_with_a_letter_is_not_that_letter() {
+    let mut app = new_app().await;
+    app.tab = Tab::Queue;
+    app.queue.items = (0..3).map(track).collect();
+    app.queue.state.select(Some(0));
+    app.handle_msg(Msg::Key(Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::ALT))));
+    assert_eq!(app.queue.items.len(), 3);
+}
+
+#[tokio::test]
 async fn emptying_a_filter_keeps_the_highlighted_row() {
     let mut app = new_app().await;
     app.tab = Tab::Queue;
