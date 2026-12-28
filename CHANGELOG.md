@@ -25,6 +25,7 @@ All notable changes to shmc are documented here. The format follows
 - `-log-file`, `--include` and `--` in `mpv.extra_args` can no longer make mpv write the Plex token to a log.
 - A user name and password in `plex.server` no longer show in `shmc config --check`, error messages or the logs.
 - Server and library names can no longer send control codes to the terminal in `shmc setup` and `shmc config --check`.
+- Setting up a server with one music library no longer keeps the library number of the previous server.
 
 ## 0.5.0 — 2026-12-13
 

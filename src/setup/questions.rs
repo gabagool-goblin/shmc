@@ -21,7 +21,6 @@ const OPT_INS: [(&str, &str); 3] = [
     ("ui.check_for_updates", "Check for updates automatically at start?"),
 ];
 
-/// The error is dropped: its URL holds the token.
 pub(super) async fn music_libraries(server: &str, token: &str) -> Option<Vec<Section>> {
     let client = PlexClient::new(server, token);
     tokio::time::timeout(LIBRARY_WAIT, client.music_sections()).await.ok()?.ok()
@@ -35,6 +34,9 @@ pub(super) fn ask_library(
     out: &mut impl Write,
 ) -> Result<()> {
     if libraries.len() < 2 {
+        if !libraries.iter().any(|l| l.key == cfg.plex.music_section) {
+            cfg.plex.music_section.clear();
+        }
         return Ok(());
     }
     writeln!(out)?;
@@ -133,5 +135,15 @@ mod tests {
         ask_library(&mut cfg, &[library("3", "Music")], &mut Cursor::new(""), &mut out).unwrap();
         assert!(out.is_empty());
         assert_eq!(cfg.plex.music_section, "");
+    }
+
+    #[test]
+    fn one_library_replaces_an_id_from_another_server() {
+        let mut cfg = Config::default();
+        for (saved, kept) in [("9", ""), ("3", "3")] {
+            cfg.plex.music_section = saved.into();
+            answer_library(&mut cfg, &[library("3", "Music")], "");
+            assert_eq!(cfg.plex.music_section, kept);
+        }
     }
 }
