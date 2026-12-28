@@ -387,8 +387,8 @@ pub(super) async fn cached_features(
     }
     match client.features().await {
         Ok(f) => {
-            *features.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
-            Some(f)
+            *features.lock().unwrap_or_else(|e| e.into_inner()) = f;
+            f
         }
         Err(e) => {
             tracing::warn!("server features: {e:#}");
@@ -685,6 +685,21 @@ mod tests {
         let Some(Msg::QueueReply { outcome, .. }) = msgs.recv().await else { panic!("no reply") };
         let QueueOutcome::Failed(e) = outcome else { panic!("the queue would be replaced") };
         assert!(e.contains("500"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_lists_no_features_is_asked_again() {
+        let asked = std::sync::atomic::AtomicBool::new(false);
+        let (base, _, _) = crate::plex::testing::serve_full(move |_| {
+            let again = asked.swap(true, std::sync::atomic::Ordering::Relaxed);
+            let listed = if again { " ownerFeatures=\"radio\"" } else { "" };
+            (200, format!("<MediaContainer{listed}/>"))
+        })
+        .await;
+        let client = PlexClient::new(&base, "faketoken-features");
+        let known = Mutex::new(None);
+        assert!(cached_features(&client, &known).await.is_none());
+        assert!(cached_features(&client, &known).await.is_some_and(|f| f.radio));
     }
 
     #[tokio::test]

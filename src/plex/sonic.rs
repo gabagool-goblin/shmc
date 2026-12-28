@@ -13,14 +13,15 @@ pub struct Features {
 }
 
 impl Features {
-    pub fn from_container(c: &MediaContainer) -> Self {
-        let listed = c.owner_features.as_deref().unwrap_or_default();
+    /// `None` when the server does not list its features.
+    pub fn from_container(c: &MediaContainer) -> Option<Self> {
+        let listed = c.owner_features.as_deref()?;
         let has = |name: &str| listed.split(',').any(|f| f.trim() == name);
-        Self {
+        Some(Self {
             sonic_analysis: has("music-analysis"),
             radio: has("radio"),
             loudness: has("loudness"),
-        }
+        })
     }
 }
 
@@ -88,7 +89,7 @@ impl PlexClient {
         }
     }
 
-    pub async fn features(&self) -> Result<Features> {
+    pub async fn features(&self) -> Result<Option<Features>> {
         Ok(Features::from_container(&self.get_xml("/").await?))
     }
 
