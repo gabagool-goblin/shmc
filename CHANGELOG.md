@@ -38,6 +38,7 @@ All notable changes to shmc are documented here. The format follows
 - The Playlists tab says that `Enter` plays a playlist, not that it adds it.
 - A change to `ui.album_sort` reorders the open artist's albums at once.
 - Holding `D` no longer clears the queue without an answer.
+- With consume on, a track picked just as another ends stays in the queue.
 
 ## 0.5.0 — 2026-12-13
 

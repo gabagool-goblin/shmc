@@ -101,6 +101,7 @@ const MEDIA_KEYS: [(&str, &str, MediaKey); 10] = [
 #[derive(Debug, Clone)]
 pub enum MpvEvent {
     Property { name: String, value: Option<Value> },
+    StartFile,
     EndFile { reason: String },
     Ready,
     MediaKey(MediaKey),
@@ -774,6 +775,7 @@ fn parse_event(line: &str) -> Option<MpvEvent> {
             name: v.get("name")?.as_str()?.to_string(),
             value: v.get("data").cloned(),
         }),
+        "start-file" => Some(MpvEvent::StartFile),
         "end-file" => Some(MpvEvent::EndFile {
             reason: v.get("reason").and_then(|r| r.as_str()).unwrap_or("unknown").to_string(),
         }),

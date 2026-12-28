@@ -21,7 +21,6 @@ async fn consume_keeps_cursor_on_item_under_filter() {
     assert_eq!(app.queue.items[real].rating_key, "t29", "the cursor moved to another item");
 }
 
-/// Consume drops the finished track without restarting the next; the last one stops.
 #[tokio::test]
 async fn consume_removes_finished_entry() {
     let mut app = new_app().await;
@@ -52,7 +51,6 @@ async fn consume_removes_finished_entry() {
     assert!(app.stopped);
 }
 
-/// After a consume a stale pre-removal position must not move `current` past the queue.
 #[tokio::test]
 async fn stale_playlist_pos_keeps_current_track() {
     let mut app = new_app().await;
@@ -73,7 +71,6 @@ async fn stale_playlist_pos_keeps_current_track() {
     assert_eq!(app.current, Some(1));
 }
 
-/// The same stale position must not make "play next" splice past the queue end.
 #[tokio::test]
 async fn play_next_after_consume_does_not_panic() {
     let mut app = new_app().await;
@@ -96,7 +93,6 @@ async fn play_next_after_consume_does_not_panic() {
     assert_eq!(app.queue.items[2].rating_key, "t10");
 }
 
-/// The consume guard stays armed but must not swallow the position for a later `>`.
 #[tokio::test]
 async fn next_after_a_consume_follows_mpv() {
     let mut app = new_app().await;
@@ -117,7 +113,6 @@ async fn next_after_a_consume_follows_mpv() {
     assert_eq!(app.current, Some(1), "current must follow mpv after `>`");
 }
 
-/// With consume `>` removes the track left; the guard swallows only the stale position.
 #[tokio::test]
 async fn next_with_consume_removes_left_track() {
     let mut app = new_app().await;
@@ -137,12 +132,12 @@ async fn next_with_consume_removes_left_track() {
     app.handle_msg(playlist_pos(1));
     assert_eq!(app.current, Some(1));
 
+    app.handle_msg(Msg::Mpv(MpvEvent::StartFile));
     app.handle_msg(end_file_eof());
     let keys: Vec<_> = app.queue.items.iter().map(|t| t.rating_key.as_str()).collect();
     assert_eq!(keys, ["t0", "t3"]);
 }
 
-/// `>` at the end consumes nothing; with repeat on it consumes the last entry and wraps.
 #[tokio::test]
 async fn next_with_consume_on_the_last_entry() {
     let mut app = new_app().await;
@@ -165,4 +160,37 @@ async fn next_with_consume_on_the_last_entry() {
     app.current = Some(0);
     app.handle_msg(key('>'));
     assert_eq!(app.queue.items.len(), 1, "a lone track wraps to itself");
+}
+
+#[tokio::test]
+async fn a_track_picked_as_another_ends_stays_in_the_queue() {
+    let mut app = new_app().await;
+    app.queue.items = (0..12).map(track).collect();
+    app.current = Some(3);
+    app.stopped = false;
+    app.consume = true;
+
+    app.play_queue_index(10);
+    app.handle_msg(end_file_eof());
+    assert_eq!(app.queue.items.len(), 12);
+    assert_eq!(app.current, Some(10));
+
+    app.handle_msg(Msg::Mpv(MpvEvent::StartFile));
+    app.handle_msg(end_file_eof());
+    assert!(!queue_keys(&app).contains(&"t10".to_string()));
+}
+
+#[tokio::test]
+async fn next_as_a_track_ends_consumes_both_tracks_left() {
+    let mut app = new_app().await;
+    app.queue.items = (0..4).map(track).collect();
+    app.current = Some(1);
+    app.stopped = false;
+    app.consume = true;
+
+    // mpv moved on to t2 by itself before it got `>`
+    run_cmd(&mut app, "next");
+    app.handle_msg(end_file_eof());
+    assert_eq!(queue_keys(&app), ["t0", "t3"]);
+    assert_eq!(app.current, Some(1));
 }
