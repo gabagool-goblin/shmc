@@ -4,6 +4,7 @@ use crate::config::{plain_http_warning, token_label, Config};
 use crate::playback::cava;
 use crate::plex::sonic::Features;
 use crate::plex::PlexClient;
+use crate::redact::escape_field;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,7 +206,7 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
         Ok(sections) if sections.is_empty() => b.fail("no music library on the server"),
         Ok(sections) => {
             for s in &sections {
-                b.ok(format!("music library: \"{}\" (section {})", s.title, s.key));
+                b.ok(format!("music library: \"{}\" (section {})", s.title, escape_field(&s.key)));
             }
         }
         Err(e) => b.fail(format!("could not list libraries: {e:#}")),
