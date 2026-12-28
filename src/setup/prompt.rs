@@ -3,6 +3,8 @@
 use anyhow::{bail, Context, Result};
 use std::io::{self, BufRead, Write};
 
+use crate::ui::text_input::TextInput;
+
 pub(super) fn prompt(label: &str, default: Option<&str>) -> Result<String> {
     ask(&mut io::stdin().lock(), &mut io::stdout(), label, default)
 }
@@ -56,7 +58,7 @@ pub(super) fn prompt_secret(label: &str, default: Option<&str>) -> Result<String
     io::stdout().flush().ok();
 
     terminal::enable_raw_mode().context("enabling raw mode")?;
-    let mut buf = String::new();
+    let mut input = TextInput::default();
     let outcome = (|| -> Result<()> {
         loop {
             if let Event::Key(k) = event::read()? {
@@ -65,11 +67,9 @@ pub(super) fn prompt_secret(label: &str, default: Option<&str>) -> Result<String
                     KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
                         bail!("cancelled");
                     }
-                    KeyCode::Backspace => {
-                        buf.pop();
+                    _ => {
+                        input.handle(k);
                     }
-                    KeyCode::Char(c) => buf.push(c),
-                    _ => {}
                 }
             }
         }
@@ -78,7 +78,7 @@ pub(super) fn prompt_secret(label: &str, default: Option<&str>) -> Result<String
     println!();
     outcome?;
 
-    let value = buf.trim();
+    let value = input.text().trim();
     if value.is_empty() {
         if let Some(d) = default {
             return Ok(d.to_string());
