@@ -72,7 +72,13 @@ impl PlexClient {
             }
             bail!("Plex returned HTTP {status}");
         }
-        let bytes = read_capped(resp, MAX_XML_BYTES, url.as_str()).await?;
+        let bytes =
+            read_capped(resp, MAX_XML_BYTES, url.as_str()).await.map_err(|e| match e
+                .downcast::<reqwest::Error>()
+            {
+                Ok(e) => NoReply::new(e).into(),
+                Err(e) => e,
+            })?;
         parse_xml(&bytes).context("parsing Plex's reply")
     }
 
@@ -464,5 +470,29 @@ mod tests {
         assert!(!reason.contains("token"), "{reason}");
         assert!(!reason.contains(token));
         assert_eq!(writes(&seen).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_append_whose_reply_is_cut_short_is_sent_again() {
+        let puts = std::sync::atomic::AtomicUsize::new(0);
+        let (base, seen) = serve(move |line| {
+            if line.starts_with("GET /identity") {
+                (200, "<MediaContainer machineIdentifier=\"m1\"/>".into())
+            } else if line.starts_with("GET ") {
+                (200, "<MediaContainer/>".into())
+            } else if line.starts_with("POST ") {
+                (200, playlist(2))
+            } else {
+                let first = puts.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
+                (if first { 1 } else { 200 }, playlist(3))
+            }
+        })
+        .await;
+        let outcome = PlexClient::new(&base, "faketoken-save")
+            .save_playlist_chunked("Mix", &keys(&["1", "2", "3"]), 2)
+            .await;
+        let saved = SaveOutcome::Saved { name: "Mix".into(), count: 3, repeats_skipped: 0 };
+        assert_eq!(outcome, saved);
+        assert_eq!(writes(&seen).len(), 3);
     }
 }
