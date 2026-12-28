@@ -1,4 +1,5 @@
 use super::*;
+use ratatui::buffer::Buffer;
 use shmc::ui::theme;
 
 #[tokio::test]
@@ -270,4 +271,45 @@ async fn compact_row_steps_down_before_tab_clips() {
     );
     let tight = row(&mut app, 48);
     assert!(!tight.contains("sleep"), "{tight:?}");
+}
+
+/// What a terminal shows once it is sent only the cells that changed.
+fn after_update(prev: &Buffer, next: &Buffer) -> Buffer {
+    let mut screen = prev.clone();
+    for (x, y, cell) in prev.diff(next) {
+        // Writing over half of a wide character blanks the other half
+        if theme::str_width(screen[(x, y)].symbol()) == 2 {
+            screen[(x + 1, y)].set_symbol(" ");
+        }
+        screen[(x, y)] = cell.clone();
+    }
+    screen
+}
+
+#[tokio::test]
+async fn the_line_above_the_progress_bar_is_whole_after_a_wide_title() {
+    use super::theme::{with_borders, LookGuard, STYLES};
+    let mut app = new_app().await;
+    app.ui.header_compact = true;
+    app.queue.items = (0..3).map(track).collect();
+    app.queue.items[0].title = "天空の花の都".into();
+    app.queue.items[0].artist = "陽乃ほのか".into();
+    app.queue.items[1].title = "x".into();
+    app.queue.items[1].artist = "y".into();
+    app.stopped = false;
+    app.tab = Tab::Browser;
+    for style in STYLES {
+        let _look = LookGuard::set(with_borders(style));
+        let mut frame = |current| {
+            app.current = Some(current);
+            let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            terminal.draw(|f| views::draw(f, &mut app)).unwrap().buffer.clone()
+        };
+        let (wide, next) = (frame(0), frame(1));
+        let row = |b: &Buffer, y| (0..120).map(|x| b[(x, y)].symbol()).collect::<String>();
+        let screen = after_update(&wide, &next);
+        for y in 0..40 {
+            assert_eq!(row(&screen, y), row(&next, y), "{style:?}");
+        }
+    }
 }

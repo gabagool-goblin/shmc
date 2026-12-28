@@ -56,6 +56,7 @@ All notable changes to shmc are documented here. The format follows
 - When a track can't be moved in a playlist, it goes back to where it was.
 - Quick changes to a track's rating are sent in order, so the last one stays.
 - shmc says so when it quits before Plex has confirmed a playlist change or a rating.
+- With `theme.borders = "lines"`, the line above the progress bar no longer turns into dashes after a track with a Japanese, Chinese or Korean title.
 
 ## 0.5.0 — 2026-12-13
 
