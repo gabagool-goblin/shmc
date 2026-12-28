@@ -51,7 +51,7 @@ All notable changes to shmc are documented here. The format follows
 - In a playlist, the cursor stays on its track while Plex answers, so a quick `d` no longer removes a different one.
 - An undo in a playlist brings back every removed track, and can be tried again if it stops partway.
 - The `:add` list stays on the highlighted playlist when another change is saved.
-- `:add NAME` and `:rename` check the name on Plex first, so a playlist renamed in another app isn't changed by mistake.
+- `:add NAME`, `:rename` and `:delete` check the name on Plex first, so a playlist renamed in another app isn't changed by mistake.
 - Tracks that Plex added, removed or saved without answering are no longer reported as failed.
 - When a track can't be moved in a playlist, it goes back to where it was.
 - Quick changes to a track's rating are sent in order, so the last one stays.

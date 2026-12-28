@@ -537,7 +537,7 @@ async fn rename_sends_the_highlighted_playlist_and_the_new_name() {
     on_playlist(&mut app, 1);
     run_cmd(&mut app, "rename Late  Drive");
     let sent = edits(&mut plex);
-    let [PlaylistEdit::Rename { id, title }] = &sent[..] else { panic!("{sent:?}") };
+    let [PlaylistEdit::Rename { id, title, .. }] = &sent[..] else { panic!("{sent:?}") };
     assert_eq!((id.as_str(), title.as_str()), ("p1", "Late  Drive"));
 }
 
