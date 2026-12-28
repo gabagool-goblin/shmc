@@ -44,6 +44,7 @@ All notable changes to shmc are documented here. The format follows
 - Starting shmc with a different `plex.server` no longer deletes the queue saved for the other one.
 - Playback no longer starts again by itself after the sleep timer has ended.
 - Playback resumes after a dropped connection on the second-to-last track too.
+- While a track is still loading, `<` goes back to the one before it, and the saved position is its start.
 
 ## 0.5.0 — 2026-12-13
 
