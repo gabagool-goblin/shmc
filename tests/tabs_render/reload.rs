@@ -102,3 +102,22 @@ async fn only_an_art_setting_redraws_the_cover() {
     app.handle_msg(saved("[ui]\nart_pct = 55\n", &[]));
     assert_eq!(app.art.shown_rect, None);
 }
+
+#[tokio::test]
+async fn a_new_album_sort_reorders_the_open_artist() {
+    let mut app = new_app().await;
+    let _appearance = AppearanceGuard::new();
+    app.browser.albums.items = [("al1", "Tides", 2001), ("al2", "Embers", 2010)]
+        .map(|(key, title, year)| shmc::plex::models::Album {
+            rating_key: key.into(),
+            title: title.into(),
+            artist: "Northwind Sounds".into(),
+            artist_key: None,
+            year: Some(year),
+            thumb: None,
+            plays: None,
+        })
+        .into();
+    app.handle_msg(saved("[ui]\nalbum_sort = \"title\"\n", &[]));
+    assert_eq!(app.browser.albums.items[0].title, "Embers");
+}
