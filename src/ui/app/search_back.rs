@@ -26,7 +26,9 @@ pub enum SearchBack {
 }
 
 impl App {
+    /// Also drops a search still running: its results would replace the newer list.
     fn push_back(&mut self, step: SearchBack) {
+        self.search.awaited_query = None;
         let back = &mut self.search.back;
         if back.len() >= MAX_BACK {
             back.remove(1);

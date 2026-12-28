@@ -366,7 +366,7 @@ async fn paste_with_no_focus_changes_nothing() {
         assert!(app.queue.filter.text.is_empty(), "{tab:?}: no filter was started");
         assert!(!app.queue.filter.typing, "{tab:?}");
         assert_eq!(app.search.input, "kept", "{tab:?}");
-        assert!(app.search.last_query.is_empty(), "{tab:?}");
+        assert!(app.search.awaited_query.is_none(), "{tab:?}");
         assert!(!app.search.focused, "{tab:?}: a paste must not steal focus");
         assert!(!app.command.typing, "{tab:?}");
         assert!(!app.status.contains("searching"), "{tab:?}: {}", app.status);
@@ -383,7 +383,7 @@ async fn pasted_control_characters_are_text_not_actions() {
     app.handle_msg(Msg::Paste("a\rb\u{1b}[A".into()));
 
     assert_eq!(app.search.input, "a\rb\u{1b}[A");
-    assert!(app.search.last_query.is_empty());
+    assert!(app.search.awaited_query.is_none());
     assert!(app.search.focused);
     assert!(app.status.is_empty(), "{}", app.status);
 }

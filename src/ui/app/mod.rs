@@ -118,7 +118,6 @@ pub enum Confirm {
     Track {
         title: String,
     },
-    /// A visual-mode range.
     Tracks,
     Album {
         name: String,
@@ -377,7 +376,8 @@ pub struct SearchState {
     pub focused: bool,
     pub hits: Vec<SearchHit>,
     pub state: TableState,
-    pub last_query: String,
+    /// The search whose results still apply.
+    pub awaited_query: Option<String>,
     /// Oldest first.
     pub history: Vec<String>,
     history_pos: Option<usize>,
@@ -385,6 +385,8 @@ pub struct SearchState {
     /// Set while `hits` are a similar albums or artists list, not a search result.
     pub similar: Option<SimilarHits>,
     /// What Esc steps back through, oldest first.
+    /// List replies that arrived while text was being typed.
+    held: Vec<Msg>,
     pub back: Vec<SearchBack>,
     pub detail: Option<SearchDetail>,
 }
@@ -395,7 +397,6 @@ pub struct CommandMode {
     pub text: String,
 }
 
-/// How long the cover stays out after its cells were cleared.
 pub const COVER_DWELL: std::time::Duration = std::time::Duration::from_millis(120);
 
 #[derive(Default)]
@@ -760,7 +761,6 @@ impl App {
 
     const MAX_SLEEP_MINUTES: u32 = 1440;
 
-    /// The epoch makes a cancelled or replaced timer harmless.
     fn set_sleep_timer(&mut self, minutes: Option<u32>) {
         let requested = minutes.filter(|m| *m > 0);
         self.sleep_epoch = self.sleep_epoch.wrapping_add(1);
@@ -865,7 +865,6 @@ pub fn move_sel<S: SelState + ?Sized>(state: &mut S, len: usize, delta: i32) {
         state.select(Some(0));
         return;
     };
-    // wraps at both ends; a cursor left outside by a shrink is clamped first
     let bound = len as i32;
     let cur = (cur as i32).clamp(0, bound - 1);
     state.select(Some((cur + delta).rem_euclid(bound) as usize));

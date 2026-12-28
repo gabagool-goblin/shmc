@@ -23,13 +23,16 @@ fn prop_on(value: &Option<serde_json::Value>) -> bool {
 
 impl App {
     pub fn handle_msg(&mut self, msg: Msg) {
+        let Some(msg) = self.hold_list(msg) else { return };
         match msg {
-            Msg::Key(ev) => self.handle_key(ev),
+            Msg::Key(ev) => {
+                self.handle_key(ev);
+                self.release_lists();
+            }
             Msg::Paste(text) => self.handle_paste(text),
             Msg::Quit => self.should_quit = true,
             Msg::ConfigRead(read) => self.config_read(*read),
             Msg::Resize => {
-                // ratatui clears the screen on a resize; the cover's cells would stay skipped
                 self.art.shown_rect = None;
                 // a drag-resize sends the image once, after it settles
                 self.hold_art();
@@ -48,7 +51,7 @@ impl App {
             Msg::AlbumsLoaded { artist_key, albums } => self.albums_loaded(artist_key, albums),
             Msg::TracksLoaded { album_key, tracks } => self.tracks_loaded(album_key, tracks),
             Msg::SearchResults { query, hits } => {
-                if query == self.search.last_query {
+                if self.search.awaited_query.take_if(|q| *q == query).is_some() {
                     self.search.hits = hits;
                     self.search.similar = None;
                     self.search.back.clear();
@@ -58,7 +61,6 @@ impl App {
                         Some(0)
                     });
                     self.set_search_detail(None);
-                    self.search.clear_list_request();
                     self.transient(format!("{} results for {:?}", self.search.hits.len(), query));
                 }
             }
