@@ -37,6 +37,7 @@ async fn enter_on_filtered_artist_opens_it() {
         "the artist that matched is the one that opens"
     );
     assert!(app.browser.artists.filter.text.is_empty(), "navigating on clears the filter");
+    assert_eq!(app.browser.artists.state.selected(), Some(7));
     match plex_rx.try_recv() {
         Ok(PlexCmd::LoadAlbums(k)) => assert_eq!(k, "a7", "the worker is asked for a7's albums"),
         other => panic!("expected LoadAlbums(a7), got {other:?}"),
@@ -875,4 +876,100 @@ async fn opening_another_artist_drops_the_tracks_filter() {
 
     assert_eq!(app.browser.albums_for.as_deref(), Some("a1"));
     render(&mut app, 120, 30);
+}
+
+#[tokio::test]
+async fn leaving_a_filtered_column_keeps_the_highlighted_row() {
+    let mut app = new_app().await;
+    app.tab = Tab::Browser;
+    app.browser.tracks.items = (0..10).map(track).collect();
+    app.browser.tracks.state.select(Some(0));
+    app.browser.focus = BrowserCol::Tracks;
+    type_keys(&mut app, "/7");
+    app.handle_msg(enter());
+    app.handle_msg(key_code(KeyCode::Esc));
+    assert_eq!(app.browser.focus, BrowserCol::Albums);
+    assert_eq!(app.browser.tracks.state.selected(), Some(7));
+
+    app.tab = Tab::Playlists;
+    app.playlists.tracks.items = (0..10).map(track).collect();
+    app.playlists.tracks.state.select(Some(0));
+    app.playlists.focus = PlaylistsCol::Items;
+    type_keys(&mut app, "/7");
+    app.handle_msg(enter());
+    app.handle_msg(key_code(KeyCode::Left));
+    assert_eq!(app.playlists.focus, PlaylistsCol::List);
+    assert_eq!(app.playlists.tracks.state.selected(), Some(7));
+}
+
+fn album(key: &str) -> Album {
+    Album {
+        rating_key: key.into(),
+        title: "Evening Satellite".into(),
+        artist: "Northwind Sounds".into(),
+        artist_key: None,
+        year: None,
+        thumb: None,
+        plays: None,
+    }
+}
+
+#[tokio::test]
+async fn right_asks_again_after_a_failed_load() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    app.tab = Tab::Browser;
+    app.browser.artists.items = artists(1);
+    app.browser.artists.state.select(Some(0));
+    app.handle_msg(key('l'));
+    app.handle_msg(Msg::LoadFailed { key: "a0".into(), error: "timed out".into() });
+    sent(&mut plex);
+
+    run_cmd(&mut app, "refresh");
+    assert!(sent(&mut plex).iter().any(|c| matches!(c, PlexCmd::LoadAlbums(k) if k == "a0")));
+
+    type_keys(&mut app, "hl");
+    assert!(matches!(sent(&mut plex).as_slice(), [PlexCmd::LoadAlbums(k)] if k == "a0"));
+
+    app.handle_msg(Msg::LoadFailed { key: "a0".into(), error: "timed out".into() });
+    app.handle_msg(Msg::AlbumsLoaded { artist_key: "a0".into(), albums: vec![album("al1")] });
+    assert_eq!(app.browser.albums.items.len(), 1, "a second request still running applies");
+}
+
+#[tokio::test]
+async fn right_asks_again_when_the_artist_failed_after_the_album() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    app.tab = Tab::Browser;
+    app.browser.albums_for = Some("a0".into());
+    app.browser.albums.items = vec![album("al1")];
+    app.browser.albums.state.select(Some(0));
+    app.browser.focus = BrowserCol::Albums;
+    app.handle_msg(key('l'));
+    for failed in ["al1", "a0"] {
+        app.handle_msg(Msg::LoadFailed { key: failed.into(), error: "timed out".into() });
+    }
+    sent(&mut plex);
+
+    type_keys(&mut app, "hl");
+    assert!(matches!(sent(&mut plex).as_slice(), [PlexCmd::LoadTracks(k)] if k == "al1"));
+}
+
+#[tokio::test]
+async fn right_returns_to_the_open_album_where_it_was() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    app.tab = Tab::Browser;
+    app.browser.albums.items = vec![album("al1")];
+    app.browser.albums.state.select(Some(0));
+    app.browser.focus = BrowserCol::Albums;
+    app.handle_msg(key('l'));
+    app.handle_msg(Msg::TracksLoaded {
+        album_key: "al1".into(),
+        tracks: (0..5).map(track).collect(),
+    });
+    type_keys(&mut app, "jjj");
+    sent(&mut plex);
+
+    type_keys(&mut app, "hl");
+    assert_eq!(app.browser.focus, BrowserCol::Tracks);
+    assert_eq!(app.browser.tracks.state.selected(), Some(3));
+    assert!(sent(&mut plex).is_empty());
 }

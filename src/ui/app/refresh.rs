@@ -4,7 +4,6 @@ use super::{App, BrowserCol, ListRef, PlaylistsCol, PlexCmd, Tab};
 use crate::plex::{Album, Artist, Playlist, Track};
 use std::time::{Duration, Instant};
 
-/// Opening the Playlists tab reloads the list when the last request is older than this.
 const PLAYLISTS_STALE: Duration = Duration::from_secs(5 * 60);
 
 impl App {
@@ -83,6 +82,7 @@ impl App {
         }
         let kept = self.browser.albums.keep(|a| &a.rating_key);
         self.browser.albums.items = albums;
+        self.browser.albums_failed = false;
         self.sort_browser_albums();
         self.refilter(ListRef::BAlbums);
         self.browser.albums.settle(kept, |a| &a.rating_key);
@@ -104,6 +104,7 @@ impl App {
         }
         let kept = self.browser.tracks.keep(|t| &t.rating_key);
         self.browser.tracks.items = tracks;
+        self.browser.tracks_failed = false;
         self.drop_visual(ListRef::BTracks);
         self.refilter(ListRef::BTracks);
         self.browser.tracks.settle(kept, |t| &t.rating_key);
