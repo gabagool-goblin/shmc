@@ -8,7 +8,7 @@ use tokio::sync::watch;
 pub enum UiEnd {
     Quit,
     MpvExited,
-    /// Quit before Plex answered every playlist change or rating.
+    /// Quit with a playlist change or rating that Plex did not confirm.
     ChangesLeft,
 }
 
