@@ -151,20 +151,27 @@ impl App {
         self.refresh_playlist_preview(&id);
     }
 
-    /// Sends a pending move and waits up to `limit` for the playlist edits and `:add` reads in flight.
+    /// Sends a pending move and waits up to `limit` for the changes in flight; false if some are left.
     pub fn finish_playlist_edits(
         &mut self,
         rx: &mut UnboundedReceiver<Msg>,
         limit: std::time::Duration,
-    ) {
+    ) -> bool {
         self.send_pending_move();
         let deadline = std::time::Instant::now() + limit;
-        let unsent = |a: &App| a.playlist_edit.moves.pending.is_some() || a.add_reading();
-        while (self.edit_running() || unsent(self)) && std::time::Instant::now() < deadline {
+        let left = |a: &App| {
+            a.edit_running()
+                || a.playlist_edit.moves.pending.is_some()
+                || a.add_reading()
+                || a.rating_running()
+        };
+        while left(self) && std::time::Instant::now() < deadline {
             match rx.try_recv() {
                 Ok(
                     msg @ (Msg::PlaylistEdited(_)
                     | Msg::PlaylistSaved(_)
+                    | Msg::Rated { .. }
+                    | Msg::RatingFailed { .. }
                     | Msg::AddTracksResolved { .. }),
                 ) => self.handle_msg(msg),
                 Ok(_) => {}
@@ -174,5 +181,6 @@ impl App {
                 Err(TryRecvError::Disconnected) => break,
             }
         }
+        !left(self)
     }
 }

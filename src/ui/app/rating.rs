@@ -166,6 +166,10 @@ impl App {
         Some(w.next.unwrap_or(w.sent))
     }
 
+    pub(super) fn rating_running(&self) -> bool {
+        !self.rating_writes.running.is_empty()
+    }
+
     fn rating_answered(&mut self, key: &str, now: Option<Option<u8>>) {
         let Some(w) = self.rating_writes.running.remove(key) else { return };
         if let Some(next) = w.next.filter(|n| now != Some(*n)) {

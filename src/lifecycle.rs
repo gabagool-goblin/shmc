@@ -8,6 +8,8 @@ use tokio::sync::watch;
 pub enum UiEnd {
     Quit,
     MpvExited,
+    /// Quit before Plex answered every playlist change or rating.
+    ChangesLeft,
 }
 
 impl UiEnd {
@@ -26,6 +28,7 @@ impl UiEnd {
 pub enum Outcome {
     Clean,
     MpvDied,
+    ChangesLeft,
     /// Same shutdown as a quit, then exit 128 + the signal number.
     Signal(i32),
 }
@@ -36,6 +39,7 @@ impl Outcome {
             (Some(n), _) => Outcome::Signal(n),
             (None, UiEnd::Quit) => Outcome::Clean,
             (None, UiEnd::MpvExited) => Outcome::MpvDied,
+            (None, UiEnd::ChangesLeft) => Outcome::ChangesLeft,
         }
     }
 
@@ -44,12 +48,15 @@ impl Outcome {
         match self {
             Outcome::Clean | Outcome::Signal(_) => None,
             Outcome::MpvDied => Some("shmc: mpv exited unexpectedly (see 'shmc log')"),
+            Outcome::ChangesLeft => {
+                Some("shmc: quit before Plex confirmed the last change; it may be incomplete")
+            }
         }
     }
 
     pub fn exit_code(self) -> i32 {
         match self {
-            Outcome::Clean => 0,
+            Outcome::Clean | Outcome::ChangesLeft => 0,
             Outcome::MpvDied => 1,
             Outcome::Signal(n) => 128 + n,
         }

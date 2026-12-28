@@ -282,3 +282,12 @@ async fn j_at_the_last_row_of_a_capped_preview_moves_nothing() {
     assert!(app.status.contains("only the first 3 tracks"), "{}", app.status);
     assert!(sent(&mut plex).is_empty());
 }
+
+#[tokio::test]
+async fn quitting_says_whether_every_change_was_answered() {
+    let (mut app, _plex, mut msgs) = app_with_msgs().await;
+    open_playlist(&mut app, false, 4);
+    assert!(app.finish_playlist_edits(&mut msgs, Duration::from_millis(50)));
+    keys(&mut app, "d");
+    assert!(!app.finish_playlist_edits(&mut msgs, Duration::from_millis(50)));
+}
