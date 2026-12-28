@@ -412,6 +412,8 @@ impl App {
             self.filter_push(&text);
         } else if self.tab == Tab::Search && self.search.focused {
             self.search_push(&text);
+        } else if self.command.typing {
+            self.command.text.extend(text.chars().filter(|c| !c.is_control()));
         }
     }
 
