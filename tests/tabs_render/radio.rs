@@ -402,6 +402,17 @@ async fn the_queue_names_the_station_only_while_a_radio_plays() {
 }
 
 #[tokio::test]
+async fn a_second_restart_with_only_repeats_waits_for_the_next_track() {
+    let (mut app, mut plex) = radio_playing(8).await;
+    let (seq, queue, _) = reads(&mut plex).remove(0);
+    app.handle_msg(more(seq, ReadOn::Restarted(Vec::new(), queue.clone())));
+    let (seq, ..) = reads(&mut plex).remove(0);
+    app.handle_msg(more(seq, ReadOn::Restarted(Vec::new(), queue)));
+    app.handle_msg(Msg::Cava(Vec::new()));
+    assert!(reads(&mut plex).is_empty());
+}
+
+#[tokio::test]
 async fn a_skip_with_consume_does_not_stop_the_reads() {
     let (mut app, mut plex) = radio_playing(12).await;
     app.consume = true;

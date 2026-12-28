@@ -46,6 +46,7 @@ All notable changes to shmc are documented here. The format follows
 - Playback resumes after a dropped connection on the second-to-last track too.
 - While a track is still loading, `<` goes back to the one before it, and the saved position is its start.
 - Changing or turning off loudness leveling takes full effect at the next track, without a pause before it.
+- Radio no longer sends Plex one request after another when a station only repeats itself.
 
 ## 0.5.0 — 2026-12-13
 
