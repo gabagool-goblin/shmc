@@ -29,6 +29,8 @@ pub struct ActiveRadio {
     asked: Option<u64>,
     /// The playing track when a read failed; no new read until it changes.
     failed_at: Option<(usize, String)>,
+    /// The last read started the station again and found nothing new.
+    restarted_empty: bool,
     /// Rating keys of the tracks the radio added.
     added: HashSet<String>,
 }
@@ -292,7 +294,14 @@ impl App {
 
     pub(super) fn begin_radio(&mut self, name: String, queue: RadioQueue) {
         let added = self.queue.items.iter().map(|t| t.rating_key.clone()).collect();
-        self.radio = Some(ActiveRadio { name, queue, asked: None, failed_at: None, added });
+        self.radio = Some(ActiveRadio {
+            name,
+            queue,
+            asked: None,
+            failed_at: None,
+            restarted_empty: false,
+            added,
+        });
     }
 
     pub(super) fn refuse_shuffle_in_radio(&mut self) -> bool {
@@ -337,6 +346,7 @@ impl App {
         match result {
             ReadOn::Tracks(tracks, last) => {
                 radio.queue.last = last;
+                radio.restarted_empty = false;
                 if tracks.is_empty() {
                     radio.failed_at = playing;
                 }
@@ -345,6 +355,10 @@ impl App {
             }
             ReadOn::Restarted(tracks, queue) => {
                 radio.queue = queue;
+                let empty = tracks.is_empty();
+                if std::mem::replace(&mut radio.restarted_empty, empty) && empty {
+                    radio.failed_at = playing;
+                }
                 radio.added.extend(tracks.iter().map(|t| t.rating_key.clone()));
                 self.append_playable(tracks);
             }
