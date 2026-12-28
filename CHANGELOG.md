@@ -24,7 +24,7 @@ All notable changes to shmc are documented here. The format follows
 - When Plex refuses to add tracks to a playlist, the message no longer says it refused to create one.
 - `-log-file`, `--include` and `--` in `mpv.extra_args` can no longer make mpv write the Plex token to a log.
 - A user name and password in `plex.server` no longer show in `shmc config --check`, error messages or the logs.
-- Server and library names can no longer send control codes to the terminal in `shmc setup` and `shmc config --check`.
+- Server and library names can no longer send control codes to the terminal in `shmc setup` and `shmc config --check`, nor track tags in `shmc log`.
 - Setting up a server with one music library no longer keeps the library number of the previous server.
 - Ctrl-U and other control keys no longer add letters to the token typed in `shmc setup`.
 - Saving in `shmc config` no longer says that every change waits for the next start; it names the settings that do.
