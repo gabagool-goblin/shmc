@@ -627,3 +627,14 @@ async fn g_letter_in_the_queue_pauses_follow() {
     assert_eq!(app.current, Some(1));
     assert_eq!(app.queue.state.selected(), Some(4));
 }
+
+#[tokio::test]
+async fn paste_into_the_command_line() {
+    let mut app = new_app().await;
+    app.handle_msg(key(':'));
+    for c in "save ".chars() {
+        app.handle_msg(key(c));
+    }
+    app.handle_msg(Msg::Paste("Night Mix\n".into()));
+    assert_eq!(app.command.text, "save Night Mix");
+}

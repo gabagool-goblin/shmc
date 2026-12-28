@@ -34,6 +34,7 @@ All notable changes to shmc are documented here. The format follows
 - Clearing a filter keeps the highlighted row, and going back into an open album keeps the place in it.
 - In the Browser, `Right` on an artist asks Plex again after its albums failed to load.
 - Alt with a letter no longer runs that letter's action.
+- Text can be pasted into the `:` command line.
 
 ## 0.5.0 — 2026-12-13
 
