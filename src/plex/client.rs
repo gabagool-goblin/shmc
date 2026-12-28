@@ -1,5 +1,5 @@
 use super::http::{
-    parse_xml, redirect_error, NotFound, PlexClient, MAX_IMAGE_BYTES, MAX_XML_BYTES,
+    parse_xml, redirect_error, send_following, NotFound, PlexClient, MAX_IMAGE_BYTES, MAX_XML_BYTES,
 };
 use super::models::*;
 use super::report::Report;
@@ -124,12 +124,13 @@ impl PlexClient {
             other => other,
         };
         let send = || {
-            self.request(reqwest::Method::GET, url.as_str(), "application/xml")
-                .header("X-Plex-Client-Identifier", client_id)
-                .header("X-Plex-Device-Name", "shmc")
-                .header("X-Plex-Platform", platform)
-                .timeout(std::time::Duration::from_secs(5))
-                .send()
+            send_following(
+                self.request(reqwest::Method::GET, url.as_str(), "application/xml")
+                    .header("X-Plex-Client-Identifier", client_id)
+                    .header("X-Plex-Device-Name", "shmc")
+                    .header("X-Plex-Platform", platform)
+                    .timeout(std::time::Duration::from_secs(5)),
+            )
         };
         // A send on a kept-alive connection Plex has closed fails at once.
         let resp = match send().await {
@@ -381,9 +382,8 @@ impl PlexClient {
     /// On a dead kept-alive connection a request hangs until it times out.
     pub async fn ping(&self) -> bool {
         let Ok(url) = self.url_for("/identity") else { return false };
-        self.request(reqwest::Method::GET, url.as_str(), "application/xml")
-            .timeout(PING_TIMEOUT)
-            .send()
+        let request = self.request(reqwest::Method::GET, url.as_str(), "application/xml");
+        send_following(request.timeout(PING_TIMEOUT))
             .await
             .is_ok_and(|resp| resp.status().is_success())
     }
