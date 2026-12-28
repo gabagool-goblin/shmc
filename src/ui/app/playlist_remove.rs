@@ -11,6 +11,8 @@ pub(super) struct Undo {
     playlist: String,
     name: String,
     items: Vec<RestoreItem>,
+    /// An earlier try stopped partway, so some tracks may already be back.
+    again: bool,
 }
 
 fn restore_items(rows: &[Track], removed: &HashSet<&str>) -> Option<Vec<RestoreItem>> {
@@ -93,6 +95,7 @@ impl App {
         let n = outcome.removed.len();
         if n == 0 {
             if let Some(reason) = outcome.error {
+                self.refresh_playlist_preview(&id);
                 self.transient_err(format!("could not remove from \"{name}\": {reason}"));
             }
             return;
@@ -125,11 +128,13 @@ impl App {
         self.reload_playlists_after_edit();
         let can_undo = items.is_some();
         if let Some(items) = items {
-            self.playlist_edit.undo = Some(Undo { playlist: id, name: name.clone(), items });
+            self.playlist_edit.undo =
+                Some(Undo { playlist: id.clone(), name: name.clone(), items, again: false });
         } else {
             self.playlist_edit.undo = None;
         }
         if let Some(reason) = outcome.error {
+            self.refresh_playlist_preview(&id);
             self.transient_err(format!(
                 "removed {n} track{} from \"{name}\"; stopped: {reason}",
                 plural(n)
@@ -152,11 +157,12 @@ impl App {
         if self.refuse_while_loading() || self.edit_busy() {
             return;
         }
-        if let Some(Undo { playlist, name, items }) = self.playlist_edit.undo.as_ref() {
+        if let Some(Undo { playlist, name, items, again }) = self.playlist_edit.undo.as_ref() {
             let edit = PlaylistEdit::Restore {
                 id: playlist.clone(),
                 name: name.clone(),
                 items: items.clone(),
+                again: *again,
             };
             self.send_edit(edit, "putting back…");
         }
@@ -164,8 +170,11 @@ impl App {
 
     pub(super) fn restored(&mut self, id: String, name: String, outcome: RestoreOutcome) {
         let n = outcome.restored;
-        if n > 0 || outcome.error.is_none() {
-            self.playlist_edit.undo = None;
+        let undo = &mut self.playlist_edit.undo;
+        let retried = undo.as_ref().is_some_and(|u| u.again);
+        match undo {
+            Some(u) if outcome.error.is_some() => u.again = true,
+            _ => *undo = None,
         }
         let at_end = match outcome.left_at_end {
             0 => String::new(),
@@ -179,13 +188,19 @@ impl App {
                 "put back {n} track{} in \"{name}\"{at_end}; stopped: {reason}",
                 plural(n)
             )),
-            None if n == 0 => self.transient(format!("\"{name}\" already has these tracks")),
+            None if n == 0 => self.transient(format!(
+                "nothing put back: \"{name}\" already has the tracks, or they left the library"
+            )),
             None => {
                 self.transient(format!("put back {n} track{} in \"{name}\"{at_end}", plural(n)));
             }
         }
         if n > 0 {
             self.playlist_grew(&id, n);
+        }
+        // Both tries can count the same tracks
+        if retried {
+            self.request_playlists();
         }
     }
 }

@@ -259,6 +259,18 @@ pub struct PlexClient {
     token: String,
 }
 
+/// A write got no answer; Plex may still have applied it.
+#[derive(Debug)]
+pub(super) struct NoReply(reqwest::Error);
+
+impl std::fmt::Display for NoReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "request failed: {}", self.0)
+    }
+}
+
+impl std::error::Error for NoReply {}
+
 /// A 404 from a read, so a caller can tell a missing item from a failure.
 #[derive(Debug)]
 pub(crate) struct NotFound(pub(super) String);
@@ -408,10 +420,7 @@ impl PlexClient {
             if let Some(id) = client_id {
                 request = request.header("X-Plex-Client-Identifier", id);
             }
-            let resp = request
-                .send()
-                .await
-                .map_err(|e| anyhow::anyhow!("request failed: {}", e.without_url()))?;
+            let resp = request.send().await.map_err(|e| NoReply(e.without_url()))?;
             match redirected_write(&resp) {
                 Some(mut next) if redirects < MAX_REDIRECTS => {
                     // reqwest takes the login out of the URL it reports
@@ -425,7 +434,7 @@ impl PlexClient {
         }
     }
 
-    /// Never retried: a second POST could create a second playlist.
+    /// Never retried here: a second POST could create a second playlist.
     async fn write_xml(&self, method: reqwest::Method, url: Url) -> Result<MediaContainer> {
         let resp = self.write_request(method.clone(), &url, None).await?;
         let status = resp.status();
@@ -559,7 +568,16 @@ impl PlexClient {
             };
             let (pid, leaves) = match result {
                 Ok(r) => r,
-                Err(e) => return stopped(name, id, confirmed, total, format!("{e:#}")),
+                Err(e) if id.is_some() => {
+                    return stopped(name, id, confirmed, total, format!("{e:#}"));
+                }
+                Err(e) => match self.created_anyway(name).await {
+                    Ok(Some(found)) => found,
+                    Ok(None) => return failed(format!("{e:#}")),
+                    Err(_) => {
+                        return failed(format!("{e:#}; check Plex, it may have been created"));
+                    }
+                },
             };
             let leaves = match leaves {
                 Some(n) => Some(n),
@@ -582,6 +600,12 @@ impl PlexClient {
         SaveOutcome::Saved { name: name.to_string(), count: total, repeats_skipped }
     }
 
+    /// Plex can create a playlist although its reply never arrives.
+    async fn created_anyway(&self, name: &str) -> Result<Option<(String, Option<usize>)>> {
+        let found = self.playlists().await?.into_iter().find(|p| p.title == name);
+        Ok(found.map(|p| (p.rating_key, p.item_count.map(|n| n as usize))))
+    }
+
     async fn create_playlist(&self, name: &str, uri: &str) -> Result<(String, Option<usize>)> {
         let mut url = self.url_for("/playlists")?;
         url.query_pairs_mut()
@@ -599,7 +623,12 @@ impl PlexClient {
     ) -> Result<(String, Option<usize>)> {
         let mut url = self.url_for(&format!("/playlists/{id}/items"))?;
         url.query_pairs_mut().append_pair("uri", uri);
-        playlist_reply(self.write_xml(reqwest::Method::PUT, url).await?)
+        let reply = match self.write_xml(reqwest::Method::PUT, url.clone()).await {
+            // Plex skips tracks it already has, so asking again is safe
+            Err(e) if e.is::<NoReply>() => self.write_xml(reqwest::Method::PUT, url).await?,
+            reply => reply?,
+        };
+        playlist_reply(reply)
     }
 
     pub(super) async fn leaf_count(&self, id: &str) -> Result<Option<usize>> {
@@ -1076,6 +1105,7 @@ pub(crate) mod testing {
     }
 
     /// `reply` returns the status, extra header lines and the body.
+    /// Status 0 closes the connection without a reply.
     pub(crate) async fn serve_with_headers(
         reply: impl Fn(&str) -> (u16, String, String) + Send + 'static,
     ) -> (String, Seen, Seen) {
@@ -1096,6 +1126,9 @@ pub(crate) mod testing {
                 log.lock().unwrap().push(line.clone());
                 full_log.lock().unwrap().push(req);
                 let (status, headers, body) = reply(&line);
+                if status == 0 {
+                    continue;
+                }
                 let resp = format!(
                     "HTTP/1.1 {status} X\r\n{headers}Content-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -1581,6 +1614,34 @@ mod save_tests {
         let w = writes(&seen);
         assert_eq!(w.len(), 2, "one create and one failed append, no retry or delete: {w:?}");
         assert!(w.iter().all(|l| l.starts_with("POST ") || l.starts_with("PUT ")));
+    }
+
+    #[tokio::test]
+    async fn a_save_goes_on_after_a_create_whose_reply_is_lost() {
+        let made = std::sync::atomic::AtomicBool::new(false);
+        let (base, seen) = serve(move |line| {
+            if line.starts_with("GET /identity") {
+                return (200, "<MediaContainer machineIdentifier=\"m1\"/>".into());
+            }
+            if line.starts_with("POST ") {
+                made.store(true, std::sync::atomic::Ordering::Relaxed);
+                return (0, String::new());
+            }
+            if line.starts_with("PUT ") {
+                let n = "<Playlist ratingKey=\"77\" leafCount=\"3\"/>";
+                return (200, format!("<MediaContainer>{n}</MediaContainer>"));
+            }
+            let list = "<Playlist ratingKey=\"77\" key=\"/playlists/77/items\" title=\"Mix\" leafCount=\"2\"/>";
+            let list = if made.load(std::sync::atomic::Ordering::Relaxed) { list } else { "" };
+            (200, format!("<MediaContainer>{list}</MediaContainer>"))
+        })
+        .await;
+        let outcome = PlexClient::new(&base, "faketoken-save")
+            .save_playlist_chunked("Mix", &keys(&["1", "2", "3"]), 2)
+            .await;
+        let saved = SaveOutcome::Saved { name: "Mix".into(), count: 3, repeats_skipped: 0 };
+        assert_eq!(outcome, saved);
+        assert_eq!(writes(&seen).len(), 2);
     }
 
     #[tokio::test]

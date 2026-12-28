@@ -48,6 +48,9 @@ All notable changes to shmc are documented here. The format follows
 - Changing or turning off loudness leveling takes full effect at the next track, without a pause before it.
 - Radio no longer sends Plex one request after another when a station only repeats itself.
 - shmc starts when the path of the home folder is long.
+- An undo in a playlist brings back every removed track, and can be tried again if it stops partway.
+- `:add NAME` and `:rename` check the name on Plex first, so a playlist renamed in another app isn't changed by mistake.
+- Tracks that Plex added, removed or saved without answering are no longer reported as failed.
 - Quick changes to a track's rating are sent in order, so the last one stays.
 - shmc says so when it quits before Plex has confirmed a playlist change or a rating.
 
