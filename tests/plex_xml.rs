@@ -7,7 +7,7 @@ use shmc::plex::HitKind;
 fn parse_artists_fixture() {
     let c: MediaContainer = quick_xml::de::from_str(include_str!("fixtures/artists.xml")).unwrap();
     assert_eq!(c.directories.len(), 3);
-    let artists: Vec<_> = c.directories.into_iter().map(|d| d.into_artist()).collect();
+    let artists: Vec<_> = c.directories.into_iter().filter_map(|d| d.into_artist()).collect();
     assert_eq!(artists[0].title, "Artist 1");
     assert_eq!(artists[0].rating_key, "20041");
     assert!(artists[0].thumb.as_deref().unwrap().starts_with("/library/metadata/"));
@@ -19,7 +19,7 @@ fn parse_artists_fixture() {
 fn parse_albums_fixture() {
     let c: MediaContainer = quick_xml::de::from_str(include_str!("fixtures/albums.xml")).unwrap();
     assert!(!c.directories.is_empty());
-    let albums: Vec<_> = c.directories.into_iter().map(|d| d.into_album()).collect();
+    let albums: Vec<_> = c.directories.into_iter().filter_map(|d| d.into_album()).collect();
     let a = &albums[0];
     assert_eq!(a.title, "Album 1");
     assert_eq!(a.year, Some(2008));
@@ -122,7 +122,7 @@ fn parse_sections_fixture() {
     let music: Vec<_> =
         c.directories.iter().filter(|d| d.type_.as_deref() == Some("artist")).collect();
     assert_eq!(music.len(), 1);
-    assert_eq!(music[0].key, "1");
+    assert_eq!(music[0].id().as_deref(), Some("1"));
     assert_eq!(music[0].title.as_deref(), Some("Music"));
     assert!(music[0].rating_key.is_none(), "sections must not require ratingKey");
 }

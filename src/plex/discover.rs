@@ -152,8 +152,12 @@ pub struct DiscoverHubs {
 
 fn shelf_items(type_: &str, dirs: Vec<WireDirectory>, lists: Vec<WirePlaylist>) -> ShelfItems {
     match type_ {
-        "album" => ShelfItems::Albums(dirs.into_iter().map(WireDirectory::into_album).collect()),
-        "artist" => ShelfItems::Artists(dirs.into_iter().map(WireDirectory::into_artist).collect()),
+        "album" => {
+            ShelfItems::Albums(dirs.into_iter().filter_map(WireDirectory::into_album).collect())
+        }
+        "artist" => {
+            ShelfItems::Artists(dirs.into_iter().filter_map(WireDirectory::into_artist).collect())
+        }
         _ => ShelfItems::Playlists(
             lists.into_iter().filter_map(WirePlaylist::into_playlist).collect(),
         ),
@@ -257,7 +261,7 @@ impl PlexClient {
         Ok(match list {
             LibraryList::TopAlbums => TopRows::Albums(albums_of(c)),
             LibraryList::TopArtists => TopRows::Artists(
-                c.directories.into_iter().map(WireDirectory::into_artist).collect(),
+                c.directories.into_iter().filter_map(WireDirectory::into_artist).collect(),
             ),
             _ => {
                 let total = c.total_size;
@@ -278,7 +282,7 @@ impl PlexClient {
                 "/library/sections/{section}/{kind}?type=9&X-Plex-Container-Start=0&X-Plex-Container-Size={LIBRARY_PAGE}"
             ))
             .await?;
-        Ok(c.directories.iter().filter_map(|d| d.key.parse().ok()).collect())
+        Ok(c.directories.iter().filter_map(|d| d.id()?.parse().ok()).collect())
     }
 
     pub async fn best_of_albums(&self, section: &str, what: BestOf) -> Result<Vec<Album>> {
@@ -293,7 +297,7 @@ impl PlexClient {
 }
 
 fn albums_of(c: MediaContainer) -> Vec<Album> {
-    c.directories.into_iter().map(WireDirectory::into_album).collect()
+    c.directories.into_iter().filter_map(WireDirectory::into_album).collect()
 }
 
 #[cfg(test)]

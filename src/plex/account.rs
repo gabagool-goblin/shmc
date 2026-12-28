@@ -52,38 +52,47 @@ struct PinReply {
     auth_token: Option<String>,
 }
 
+/// A null in one device must not fail the whole list.
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Resource {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     provides: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     owned: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     client_identifier: String,
-    #[serde(default)]
     access_token: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     https_required: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     public_address_matches: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     connections: Vec<Connection>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Connection {
+    #[serde(default, deserialize_with = "null_as_default")]
     uri: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     address: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     port: u16,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     local: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     relay: bool,
 }
 
@@ -318,7 +327,8 @@ mod tests {
         let resources = r#"[
             {"name":"Friend","provides":"server","owned":false,"clientIdentifier":"m-friend","accessToken":"fake-shared-token",
              "connections":[{"uri":"https://a.plex.direct:32400","protocol":"https","address":"10.0.0.2","port":32400,"local":false,"relay":false}]},
-            {"name":"Phone","provides":"player,controller","owned":true,"accessToken":"fake-device-token"}
+            {"name":"Phone","provides":"player,controller","owned":true,"accessToken":"fake-device-token"},
+            {"name":null,"provides":null,"clientIdentifier":null,"connections":[{"uri":null,"address":null,"port":null}]}
         ]"#;
         let (base, seen, full) = serve_full(move |_| (200, resources.into())).await;
         let tv = PlexTv::with_base(&base, "cid-test");

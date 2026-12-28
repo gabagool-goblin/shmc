@@ -157,10 +157,11 @@ impl PlexClient {
             .directories
             .into_iter()
             .filter(|d| d.type_.as_deref() == Some("artist"))
-            .map(|d| Section {
-                // sections carry their id in `key` (ratingKey is absent here)
-                key: d.key,
-                title: crate::redact::escape_field(&d.title.unwrap_or_default()),
+            .filter_map(|d| {
+                Some(Section {
+                    key: d.id()?,
+                    title: crate::redact::escape_field(&d.title.unwrap_or_default()),
+                })
             })
             .collect())
     }
@@ -203,10 +204,10 @@ impl PlexClient {
                 &format!("/library/sections/{section}/all?type=8"),
                 LIST_PAGE_SIZE,
                 |c| c.directories,
-                |d| d.key.clone(),
+                |d| d.id().unwrap_or_default(),
             )
             .await?;
-        let mut artists: Vec<Artist> = dirs.into_iter().map(|d| d.into_artist()).collect();
+        let mut artists: Vec<Artist> = dirs.into_iter().filter_map(|d| d.into_artist()).collect();
         artists.sort_by_key(|a| a.title.to_lowercase());
         Ok(artists)
     }
@@ -228,11 +229,11 @@ impl PlexClient {
                 &format!("/library/sections/{section}/all?type=9&parent={artist_key}"),
                 LIST_PAGE_SIZE,
                 |c| c.directories,
-                |d| d.key.clone(),
+                |d| d.id().unwrap_or_default(),
             )
             .await?;
         // Server order: the app sorts by `ui.album_sort` when they arrive.
-        Ok(dirs.into_iter().map(|d| d.into_album()).collect())
+        Ok(dirs.into_iter().filter_map(|d| d.into_album()).collect())
     }
 
     pub async fn album_tracks(&self, album_key: &str) -> Result<Vec<Track>> {
@@ -331,7 +332,7 @@ impl PlexClient {
 
     pub async fn artist(&self, rating_key: &str) -> Result<Artist> {
         let c = self.get_xml(&format!("/library/metadata/{rating_key}")).await?;
-        c.directories.into_iter().next().map(|d| d.into_artist()).context("no artist found")
+        c.directories.into_iter().next().and_then(|d| d.into_artist()).context("no artist found")
     }
 
     /// Audio playlists, sorted by title. `?type=playlist` can return HTTP 500,
@@ -773,5 +774,27 @@ mod tests {
         seen.lock().unwrap().clear();
         assert!(client.albums("9", "79").await.unwrap().is_empty());
         assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn rows_without_an_id_are_left_out_of_a_whole_list() {
+        let (base, _) = serve_pages(|start, size, line| {
+            let rows: String = if line.contains("/library/sections ") {
+                "<Directory type=\"artist\" title=\"X\"/>".into()
+            } else {
+                (start..(start + size).min(700))
+                    .map(|i| match i {
+                        3 => "<Directory type=\"artist\" title=\"X\"/>".into(),
+                        _ => format!("<Directory ratingKey=\"{i}\" title=\"A{i:05}\"/>"),
+                    })
+                    .collect()
+            };
+            Some(format!("<MediaContainer>{rows}</MediaContainer>"))
+        })
+        .await;
+        let client = PlexClient::new(&base, "faketoken-ids");
+        assert!(client.music_sections().await.unwrap().is_empty());
+        assert_eq!(client.artists("5").await.unwrap().len(), 699);
+        assert_eq!(client.albums("5", "77").await.unwrap().len(), 699);
     }
 }
