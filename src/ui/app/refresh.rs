@@ -122,7 +122,11 @@ impl App {
             Err(e) => {
                 tracing::error!(e);
                 self.playlists.requested_at = None;
-                return self.transient_err(e);
+                // The reload may follow a failed change, whose message says more
+                if !self.status_error || self.status.is_empty() {
+                    self.transient_err(e);
+                }
+                return;
             }
         };
         let kept = self.playlists.list.keep(|p| &p.rating_key);

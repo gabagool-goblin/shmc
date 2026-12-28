@@ -1064,3 +1064,14 @@ async fn the_picker_border_is_whole_over_wide_text() {
         assert_eq!(left, "┌│││└", "{w} wide");
     }
 }
+
+#[tokio::test]
+async fn a_failed_save_reloads_the_playlists() {
+    let (mut app, mut plex) = writable_app().await;
+    let reason = "request failed; check Plex, it may have been created".into();
+    app.handle_msg(Msg::PlaylistSaved(shmc::plex::SaveOutcome::Failed { reason }));
+    assert!(sent(&mut plex).iter().any(|c| matches!(c, PlexCmd::LoadPlaylists { .. })));
+    let epoch = app.playlists.list_epoch;
+    app.handle_msg(Msg::PlaylistsLoaded { epoch, result: Err("loading playlists: down".into()) });
+    assert!(app.status.contains("may have been created"), "{}", app.status);
+}

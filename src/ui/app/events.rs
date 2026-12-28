@@ -109,7 +109,7 @@ impl App {
                     SaveOutcome::Partial { name, saved, total, reason } => {
                         tracing::warn!(saved, total, "saved the queue only in part");
                         self.transient_err(format!(
-                            "saved {saved} of {total} tracks to \"{name}\"; the rest were not added: {reason}"
+                            "saved {saved} of {total} tracks to \"{name}\": {reason}"
                         ));
                         true
                     }
@@ -122,7 +122,7 @@ impl App {
                     SaveOutcome::Failed { reason } => {
                         tracing::warn!("playlist save failed");
                         self.transient_err(format!("could not save the playlist: {reason}"));
-                        false
+                        true
                     }
                 };
                 if reload {

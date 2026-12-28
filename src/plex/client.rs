@@ -17,6 +17,9 @@ pub(crate) const LIST_PAGE_SIZE: usize = 500;
 /// Tracks per create/append request; the `uri` has to stay a sane length.
 pub(super) const SAVE_CHUNK: usize = 100;
 
+/// How long Plex gets to finish a create whose reply was lost.
+const CREATE_RECHECK: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Keys per `/library/metadata/<k1>,<k2>,…` request, for the same reason.
 const MULTI_KEY_BATCH: usize = 300;
 
@@ -557,6 +560,7 @@ impl PlexClient {
 
         let mut id: Option<String> = None;
         let mut confirmed = 0;
+        let mut recovered = false;
         for part in unique.chunks(chunk.max(1)) {
             let uri = format!(
                 "server://{machine}/com.plexapp.plugins.library/library/metadata/{}",
@@ -571,13 +575,22 @@ impl PlexClient {
                 Err(e) if id.is_some() => {
                     return stopped(name, id, confirmed, total, format!("{e:#}"));
                 }
-                Err(e) => match self.created_anyway(name).await {
-                    Ok(Some(found)) => found,
-                    Ok(None) => return failed(format!("{e:#}")),
-                    Err(_) => {
-                        return failed(format!("{e:#}; check Plex, it may have been created"));
+                Err(e) => {
+                    let lost = e.is::<NoReply>();
+                    let mut found = self.created_anyway(name).await;
+                    if lost && matches!(found, Ok(None)) {
+                        tokio::time::sleep(CREATE_RECHECK).await;
+                        found = self.created_anyway(name).await;
                     }
-                },
+                    recovered = true;
+                    match found {
+                        Ok(Some(found)) => found,
+                        Ok(None) if !lost => return failed(format!("{e:#}")),
+                        _ => {
+                            return failed(format!("{e:#}; check Plex, it may have been created"));
+                        }
+                    }
+                }
             };
             let leaves = match leaves {
                 Some(n) => Some(n),
@@ -592,9 +605,19 @@ impl PlexClient {
                 }
             }
         }
+        if let Some(id) = id.as_ref().filter(|_| recovered && confirmed < total) {
+            tokio::time::sleep(CREATE_RECHECK).await;
+            if let Ok(Some(n)) = self.leaf_count(id).await {
+                confirmed = n.min(total);
+            }
+        }
         // Plex drops a track removed from the library without an error.
         if confirmed < total {
-            let reason = format!("Plex refused {} (removed from the library?)", total - confirmed);
+            let reason = if recovered {
+                "Plex may still be adding the rest".to_string()
+            } else {
+                format!("Plex refused {} (removed from the library?)", total - confirmed)
+            };
             return stopped(name, id, confirmed, total, reason);
         }
         SaveOutcome::Saved { name: name.to_string(), count: total, repeats_skipped }
@@ -1642,6 +1665,67 @@ mod save_tests {
         let saved = SaveOutcome::Saved { name: "Mix".into(), count: 3, repeats_skipped: 0 };
         assert_eq!(outcome, saved);
         assert_eq!(writes(&seen).len(), 2);
+    }
+
+    /// Never answers the create; the playlist is listed from the `listed_at`th list on.
+    async fn slow_create(listed_at: usize) -> SaveOutcome {
+        let lists = std::sync::atomic::AtomicUsize::new(0);
+        let (base, _) = serve(move |line| {
+            if line.starts_with("GET /identity") {
+                return (200, "<MediaContainer machineIdentifier=\"m1\"/>".into());
+            }
+            if line.starts_with("POST ") {
+                return (0, String::new());
+            }
+            let n = lists.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let list = "<Playlist ratingKey=\"77\" key=\"/playlists/77/items\" title=\"Mix\" leafCount=\"2\"/>";
+            let list = if n >= listed_at { list } else { "" };
+            (200, format!("<MediaContainer>{list}</MediaContainer>"))
+        })
+        .await;
+        PlexClient::new(&base, "faketoken-save").save_playlist("Mix", &keys(&["1", "2"])).await
+    }
+
+    #[tokio::test]
+    async fn a_save_finds_a_playlist_created_after_the_reply_was_lost() {
+        let (late, never) = tokio::join!(slow_create(3), slow_create(usize::MAX));
+        let saved = SaveOutcome::Saved { name: "Mix".into(), count: 2, repeats_skipped: 0 };
+        assert_eq!(late, saved);
+        let SaveOutcome::Failed { reason } = never else { panic!("{never:?}") };
+        assert!(reason.contains("may have been created"), "{reason}");
+    }
+
+    /// Lists the playlist with one track of two after a lost reply; asked again, it has `later`.
+    async fn slow_tracks(later: usize) -> SaveOutcome {
+        let made = std::sync::atomic::AtomicBool::new(false);
+        let (base, _) = serve(move |line| {
+            let made = |set| made.fetch_or(set, std::sync::atomic::Ordering::Relaxed);
+            let n = match line.split(' ').nth(1).unwrap_or("") {
+                "/identity" => {
+                    return (200, "<MediaContainer machineIdentifier=\"m1\"/>".into());
+                }
+                "/playlists/77" => later,
+                _ if line.starts_with("POST ") => {
+                    made(true);
+                    return (0, String::new());
+                }
+                _ if made(false) => 1,
+                _ => return (200, "<MediaContainer/>".into()),
+            };
+            let list = format!("<Playlist ratingKey=\"77\" key=\"/playlists/77/items\" title=\"Mix\" leafCount=\"{n}\"/>");
+            (200, format!("<MediaContainer>{list}</MediaContainer>"))
+        })
+        .await;
+        PlexClient::new(&base, "faketoken-save").save_playlist("Mix", &keys(&["1", "2"])).await
+    }
+
+    #[tokio::test]
+    async fn a_save_waits_for_tracks_plex_is_still_adding() {
+        let (done, slow) = tokio::join!(slow_tracks(2), slow_tracks(1));
+        let saved = SaveOutcome::Saved { name: "Mix".into(), count: 2, repeats_skipped: 0 };
+        assert_eq!(done, saved);
+        let SaveOutcome::Partial { saved: 1, reason, .. } = slow else { panic!("{slow:?}") };
+        assert!(!reason.contains("refused"), "{reason}");
     }
 
     #[tokio::test]
