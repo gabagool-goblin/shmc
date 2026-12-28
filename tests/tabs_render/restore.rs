@@ -293,3 +293,19 @@ async fn turning_restore_queue_off_and_on_saves_the_queue_again() {
     app.autosave_queue(&path, at(60));
     assert_eq!(written(&path).tracks, keys(&[0, 1, 2]));
 }
+
+#[tokio::test]
+async fn the_place_in_the_queue_is_kept_when_mpv_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("queue.json");
+    let mut app = new_app().await;
+    app.queue.items = (0..3).map(track).collect();
+    app.current = Some(2);
+    app.stopped = false;
+    app.position = 40.0;
+    app.handle_msg(Msg::Mpv(MpvEvent::Shutdown));
+
+    app.save_queue(&path);
+    let saved = written(&path);
+    assert_eq!((saved.current, saved.position), (Some(2), 40.0));
+}
