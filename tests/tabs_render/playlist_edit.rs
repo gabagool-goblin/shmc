@@ -899,3 +899,38 @@ async fn a_list_read_while_an_add_runs_is_requested_again_after_the_add() {
     }));
     assert!(sent(&mut plex).iter().any(|c| matches!(c, PlexCmd::LoadPlaylists { .. })));
 }
+
+fn restored(n: usize, left_at_end: usize, error: Option<&str>) -> Msg {
+    Msg::PlaylistEdited(EditReply::Restored {
+        id: "p1".into(),
+        name: "Road Trip".into(),
+        outcome: RestoreOutcome { restored: n, left_at_end, error: error.map(String::from) },
+    })
+}
+
+#[tokio::test]
+async fn a_put_back_that_stopped_partway_can_be_tried_again() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 7);
+    app.handle_msg(removed(&["i1", "i2", "i4"], None));
+    keys(&mut app, "u");
+    assert_eq!(edits(&mut plex).len(), 1);
+    app.handle_msg(restored(2, 2, Some("Plex returned HTTP 500")));
+    keys(&mut app, "u");
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Restore { items, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(items.last().unwrap().key, "t4");
+}
+
+#[tokio::test]
+async fn an_undo_tried_again_reads_the_counts_from_plex() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 7);
+    app.handle_msg(removed(&["i1", "i2"], None));
+    keys(&mut app, "u");
+    app.handle_msg(restored(0, 0, Some("Plex returned HTTP 500")));
+    keys(&mut app, "u");
+    sent(&mut plex);
+    app.handle_msg(restored(2, 0, None));
+    assert!(sent(&mut plex).iter().any(|c| matches!(c, PlexCmd::LoadPlaylists { .. })));
+}

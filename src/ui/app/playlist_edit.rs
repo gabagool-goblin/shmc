@@ -625,15 +625,19 @@ impl App {
         match outcome.error {
             Some(reason) if added == 0 => {
                 self.transient_err(format!("could not add to \"{name}\": {reason}"));
+                self.request_playlists();
             }
             Some(reason) => self
                 .transient_err(format!("added {added} of {unique} tracks to \"{name}\": {reason}")),
             None if added == 0 => {
-                let these = if unique == 1 { "this track" } else { "these tracks" };
-                self.transient(format!("\"{name}\" already has {these}"));
+                let (these, they) =
+                    if unique == 1 { ("this track", "it") } else { ("these tracks", "they") };
+                self.transient(format!(
+                    "nothing added: \"{name}\" already has {these}, or {they} left the library"
+                ));
             }
             None if added < unique => self.transient(format!(
-                "added {added} track{} to \"{name}\"; {} already there",
+                "added {added} track{} to \"{name}\"; {} already there or gone from the library",
                 plural(added),
                 unique - added
             )),

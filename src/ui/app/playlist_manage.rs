@@ -101,6 +101,7 @@ impl App {
             Change::Missing => self.playlist_gone(&old),
             Change::Failed(reason) => {
                 self.transient_err(format!("could not rename \"{old}\": {reason}"));
+                self.request_playlists();
             }
         }
     }
@@ -111,6 +112,7 @@ impl App {
             Change::Missing => return self.playlist_gone(&name),
             Change::Failed(reason) => {
                 self.transient_err(format!("could not delete \"{name}\": {reason}"));
+                self.request_playlists();
                 return;
             }
         }
