@@ -34,7 +34,6 @@ impl Screen {
         let current = self.values();
         let before: std::collections::BTreeMap<String, SettingRow> =
             self.saved.setting_rows().into_iter().map(|row| (row.key.clone(), row)).collect();
-        // An unset override shows the theme's colour, not a hex that was never written.
         let set_in = |cfg: &Config| cfg.flat_values().unwrap_or_default();
         let (flat_now, flat_before) = (set_in(&self.cfg), set_in(&self.saved));
         let shown = |rows: &std::collections::BTreeMap<String, SettingRow>,
@@ -48,7 +47,6 @@ impl Screen {
         let rows = keys
             .iter()
             .map(|key| {
-                // A secret's value is never shown, old or new.
                 let secret = key == "plex.token"
                     || inventory::find(key).is_some_and(|s| s.kind == Kind::Secret);
                 let (old, new) = if secret {
@@ -89,7 +87,7 @@ impl Screen {
         toml::to_string(&self.cfg).ok() != toml::to_string(&self.saved).ok()
     }
 
-    /// True when written. Only the screen's edits go in, so other changes survive.
+    /// True when written.
     pub(super) fn save(&mut self) -> bool {
         // Unreadable is a plain save; the writer refuses a file that does not parse.
         let outside = Config::outside_changes(&self.path, &self.saved).unwrap_or_default();
@@ -107,7 +105,6 @@ impl Screen {
         self.write(outside.len())
     }
 
-    /// The keys in `outside` that the screen changed too, to a different value.
     fn conflicts(&self, outside: &[String]) -> Vec<String> {
         let mine = self.cfg.changed_keys(&self.saved);
         let both: Vec<String> = outside.iter().filter(|k| mine.contains(k)).cloned().collect();
@@ -128,11 +125,11 @@ impl Screen {
         let backup =
             if self.path.exists() { Some(crate::setup::backup_config(&self.path)) } else { None };
         if let Err(e) = self.cfg.save_changes(&self.path, &self.saved) {
-            // The screen stays open so the edit is not lost.
             self.status = format!("save failed: {e:#}");
             self.status_error = true;
             return false;
         }
+        let later = self.saved.next_start_changes(&self.cfg);
         self.reload_from_file();
         self.status_error = false;
         let mut status = match backup {
@@ -151,12 +148,16 @@ impl Screen {
                 if kept == 1 { "" } else { "s" }
             ));
         }
-        status.push_str("; a running player picks it up when it next starts");
+        if !later.is_empty() {
+            status.push_str(&format!(
+                "; a running player applies {} on the next start",
+                name_keys(&later)
+            ));
+        }
         self.status = status;
         true
     }
 
-    /// Take the file as the screen's config and baseline.
     fn reload_from_file(&mut self) {
         let theme_before = toml::to_string(&self.cfg.theme).ok();
         if let Some(mut cfg) =
@@ -274,7 +275,6 @@ impl Screen {
     }
 }
 
-/// The changes a save would write.
 pub(super) struct Review {
     /// Key, old, new, and whether it is a secret (whose values are not kept).
     pub(super) rows: Vec<(String, String, String, bool)>,
@@ -298,8 +298,8 @@ pub(super) fn review_line(key: &str, old: &str, new: &str, secret: bool, width: 
     )
 }
 
-fn name_keys(keys: &[String]) -> String {
-    let shown = keys.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+fn name_keys<S: AsRef<str>>(keys: &[S]) -> String {
+    let shown = keys.iter().take(3).map(S::as_ref).collect::<Vec<_>>().join(", ");
     match keys.len().saturating_sub(3) {
         0 => shown,
         more => format!("{shown} and {more} more"),

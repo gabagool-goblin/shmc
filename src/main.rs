@@ -289,7 +289,7 @@ fn print_help(config_path: Option<&std::path::Path>) {
          \n\
          USAGE:\n\
          \x20 shmc                 start the player\n\
-         \x20 shmc config          edit settings (runs checks first)\n\
+         \x20 shmc config          edit settings and run checks\n\
          \x20 shmc config --check  check config, server, mpv, cava and terminal\n\
          \x20 shmc config --list   print every setting and its default\n\
          \x20 shmc setup           (re)write the config interactively\n\

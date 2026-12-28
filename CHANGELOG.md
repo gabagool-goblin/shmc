@@ -27,6 +27,7 @@ All notable changes to shmc are documented here. The format follows
 - Server and library names can no longer send control codes to the terminal in `shmc setup` and `shmc config --check`.
 - Setting up a server with one music library no longer keeps the library number of the previous server.
 - Ctrl-U and other control keys no longer add letters to the token typed in `shmc setup`.
+- Saving in `shmc config` no longer says that every change waits for the next start; it names the settings that do.
 
 ## 0.5.0 — 2026-12-13
 

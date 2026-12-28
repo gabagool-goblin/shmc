@@ -82,8 +82,18 @@ fn review_writes_only_on_s_or_enter() {
         screen.handle(key(confirm)).unwrap();
         assert_eq!(Config::read(&path).unwrap().ui.art_pct, 55, "{confirm:?}");
         assert!(screen.review.is_none() && !screen.dirty());
-        assert!(screen.status.contains("next starts"), "{}", screen.status);
+        assert!(!screen.status.contains("next start"), "{}", screen.status);
     }
+}
+
+#[test]
+fn saving_names_what_waits_for_the_next_start() {
+    let _palette = theme::palette_test_lock();
+    let (_dir, _path, mut screen) = screen_with_token("ZZ-OLD-SECRET");
+    screen.set(crate::inventory::find("ui.art_pct").unwrap(), "55");
+    screen.set(crate::inventory::find("mpv.volume").unwrap(), "40");
+    assert!(screen.save());
+    assert!(screen.status.ends_with("applies mpv.volume on the next start"), "{}", screen.status);
 }
 
 #[test]
@@ -148,17 +158,14 @@ fn dimmed_setting_says_why_unused() {
         "{}",
         screen.status
     );
-    // The key name is not clipped off a narrow status line.
     let text = frame(&mut screen, 50, 24);
     assert!(text.contains("cava.noise_reduction"), "{text}");
 
-    // ←/→ go through the same road.
     screen.status.clear();
     screen.handle(key(KeyCode::Right)).unwrap();
     assert_eq!(screen.cfg.cava.noise_reduction, 65);
     assert!(screen.status.contains("custom style"), "{}", screen.status);
 
-    // No note for a setting that applies, nor for this one once its style is chosen.
     select(&mut screen, "ui.art_pct");
     screen.handle(key(KeyCode::Right)).unwrap();
     assert_eq!(screen.status.matches(';').count(), 0, "{}", screen.status);
