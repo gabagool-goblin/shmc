@@ -26,6 +26,7 @@ All notable changes to shmc are documented here. The format follows
 - A user name and password in `plex.server` no longer show in `shmc config --check`, error messages or the logs.
 - Server and library names can no longer send control codes to the terminal in `shmc setup` and `shmc config --check`.
 - Setting up a server with one music library no longer keeps the library number of the previous server.
+- Ctrl-U and other control keys no longer add letters to the token typed in `shmc setup`.
 
 ## 0.5.0 — 2026-12-13
 
