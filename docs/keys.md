@@ -203,7 +203,7 @@ Key names match those shown in Help:
 
 If `[keys]` contains an invalid section, action, key name or duplicate binding within a section, shmc falls back to the default keys. `shmc config --check` reports each problem.
 
-`C-c` cannot be bound. `Ctrl-C` always quits, and command-line commands cannot be rebound. Changes take effect on the next start.
+`C-c` cannot be bound. `Ctrl-C` always quits, and command-line commands cannot be rebound. A running player applies changes when the file is saved.
 
 ## Default bindings
 
