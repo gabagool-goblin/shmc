@@ -76,6 +76,7 @@ pub enum PlaylistEdit {
     },
     Rename {
         id: String,
+        name: String,
         title: String,
     },
     Delete {
@@ -113,18 +114,12 @@ impl PlaylistEdit {
                 let outcome = change(client.move_playlist_item(&id, &item, after.as_deref()).await);
                 EditReply::Moved { id, name, outcome }
             }
-            Self::Rename { id, title } => {
-                let outcome = match client.name_taken(&id, &title).await {
-                    Ok(None) => change(client.rename_playlist(&id, &title).await),
-                    Ok(Some(t)) => {
-                        Change::Failed(format!("a playlist named \"{t}\" already exists"))
-                    }
-                    Err(e) => change(Err(e)),
-                };
+            Self::Rename { id, name, title } => {
+                let outcome = change(client.rename_playlist(&id, &name, &title).await);
                 EditReply::Renamed { id, title, outcome }
             }
             Self::Delete { id, name } => {
-                let outcome = change(client.delete_playlist(&id).await);
+                let outcome = change(client.delete_playlist(&id, &name).await);
                 EditReply::Deleted { id, name, outcome }
             }
         }
@@ -175,19 +170,19 @@ impl PlexClient {
 
     /// Plex drops a track the playlist already has without an error.
     pub async fn add_to_playlist(&self, id: &str, name: &str, keys: &[String]) -> AddOutcome {
-        match self.playlist_title(id).await {
-            Ok(Some(title)) if title != name => AddOutcome {
-                error: Some(format!("it is now named \"{title}\"")),
-                ..AddOutcome::default()
-            },
+        match self.check_name(id, name).await {
+            Ok(()) => self.append_unique(id, keys, SAVE_CHUNK).await.outcome,
             Err(e) => AddOutcome { error: Some(format!("{e:#}")), ..AddOutcome::default() },
-            _ => self.append_unique(id, keys, SAVE_CHUNK).await.outcome,
         }
     }
 
-    async fn playlist_title(&self, id: &str) -> Result<Option<String>> {
+    /// Fails when another app has renamed the playlist since shmc read the list.
+    async fn check_name(&self, id: &str, name: &str) -> Result<()> {
         let c = self.get_xml(&format!("/playlists/{id}")).await?;
-        Ok(c.playlists.into_iter().next().and_then(|p| p.into_playlist()).map(|p| p.title))
+        match c.playlists.into_iter().next().and_then(|p| p.into_playlist()) {
+            Some(p) if p.title != name => bail!("it is now named \"{}\"", p.title),
+            _ => Ok(()),
+        }
     }
 
     async fn append_unique(&self, id: &str, keys: &[String], chunk: usize) -> Appended {
@@ -367,13 +362,18 @@ impl PlexClient {
         Ok(list.into_iter().find(other).map(|p| p.title))
     }
 
-    pub async fn rename_playlist(&self, id: &str, title: &str) -> Result<()> {
+    pub async fn rename_playlist(&self, id: &str, name: &str, title: &str) -> Result<()> {
+        self.check_name(id, name).await?;
+        if let Some(taken) = self.name_taken(id, title).await? {
+            bail!("a playlist named \"{taken}\" already exists");
+        }
         let mut url = self.url_for(&format!("/playlists/{id}"))?;
         url.query_pairs_mut().append_pair("title", title);
         self.write_status(reqwest::Method::PUT, url).await
     }
 
-    pub async fn delete_playlist(&self, id: &str) -> Result<()> {
+    pub async fn delete_playlist(&self, id: &str, name: &str) -> Result<()> {
+        self.check_name(id, name).await?;
         let url = self.url_for(&format!("/playlists/{id}"))?;
         self.write_status(reqwest::Method::DELETE, url).await
     }
@@ -670,13 +670,13 @@ mod tests {
         let state = rows(&[]);
         let (base, seen) = server(&state, "").await;
         let client = PlexClient::new(&base, "faketoken-edit");
-        client.rename_playlist("77", "Road & trip").await.unwrap();
-        client.delete_playlist("77").await.unwrap();
+        client.rename_playlist("77", "Road Trip", "Road & trip").await.unwrap();
+        client.delete_playlist("77", "Road Trip").await.unwrap();
         let w = writes(&seen);
         assert!(w[0].starts_with("PUT /playlists/77?"), "{w:?}");
         assert_eq!(param(&w[0], "title").as_deref(), Some("Road & trip"));
         assert!(w[1].starts_with("DELETE /playlists/77 "), "{w:?}");
-        let gone = client.rename_playlist("88", "x").await.unwrap_err();
+        let gone = client.rename_playlist("88", "Gone", "x").await.unwrap_err();
         assert!(gone.is::<NotFound>());
     }
 
@@ -717,13 +717,35 @@ mod tests {
     async fn rename_to_a_name_taken_on_the_server_sends_nothing() {
         let state = rows(&[]);
         let (base, seen) = server(&state, "").await;
-        let edit = PlaylistEdit::Rename { id: "77".into(), title: "night drive".into() };
+        let edit = PlaylistEdit::Rename {
+            id: "77".into(),
+            name: "Road Trip".into(),
+            title: "night drive".into(),
+        };
         let reply = edit.run(&PlexClient::new(&base, "faketoken-edit")).await;
         assert!(
             matches!(reply, EditReply::Renamed { outcome: Change::Failed(_), .. }),
             "{reply:?}"
         );
         assert!(writes(&seen).is_empty());
+    }
+
+    #[tokio::test]
+    async fn rename_and_delete_of_a_playlist_renamed_since_send_nothing() {
+        let state = rows(&[]);
+        let (base, seen) = server(&state, "").await;
+        let client = PlexClient::new(&base, "faketoken-edit");
+        let (id, name) = (|| "77".to_string(), || "Summer".to_string());
+        let rename = PlaylistEdit::Rename { id: id(), name: name(), title: "Autumn".into() };
+        for edit in [rename, PlaylistEdit::Delete { id: id(), name: name() }] {
+            let reply = edit.run(&client).await;
+            let (EditReply::Renamed { outcome, .. } | EditReply::Deleted { outcome, .. }) = &reply
+            else {
+                panic!("{reply:?}")
+            };
+            assert!(matches!(outcome, Change::Failed(e) if e.contains("Road Trip")), "{reply:?}");
+        }
+        assert!(writes(&seen).is_empty(), "{:?}", writes(&seen));
     }
 
     #[tokio::test]

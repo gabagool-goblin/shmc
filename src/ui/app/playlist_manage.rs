@@ -46,7 +46,8 @@ impl App {
         if self.edit_busy() {
             return;
         }
-        let edit = PlaylistEdit::Rename { id: target.id, title: name.to_string() };
+        let edit =
+            PlaylistEdit::Rename { id: target.id, name: target.title, title: name.to_string() };
         self.send_edit(edit, "renaming…");
     }
 
