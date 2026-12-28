@@ -73,7 +73,7 @@ pub(crate) async fn serve_full(
 }
 
 /// `reply` returns the status, extra header lines and the body.
-/// Status 0 closes the connection without a reply.
+/// Status 0 closes the connection without a reply, 1 in the middle of a 200's body.
 pub(crate) async fn serve_with_headers(
     reply: impl Fn(&str) -> (u16, String, String) + Send + 'static,
 ) -> (String, Seen, Seen) {
@@ -97,9 +97,10 @@ pub(crate) async fn serve_with_headers(
             if status == 0 {
                 continue;
             }
+            let (status, more) = if status == 1 { (200, 9) } else { (status, 0) };
             let resp = format!(
                 "HTTP/1.1 {status} X\r\n{headers}Content-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
+                body.len() + more
             );
             let _ = sock.write_all(resp.as_bytes()).await;
         }
