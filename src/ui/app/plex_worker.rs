@@ -535,7 +535,7 @@ where
 }
 
 /// Applied before decoding, so a hostile server cannot make shmc reserve gigabytes.
-const MAX_IMAGE_ALLOC: u64 = 64 * 1024 * 1024;
+const MAX_IMAGE_ALLOC: u64 = 160 * 1024 * 1024;
 
 /// RGBA at `album_art.max_size_px`, with a floor for the unlimited default.
 fn decode_limits(max_size_px: [u32; 2]) -> image::Limits {
@@ -597,7 +597,13 @@ mod tests {
         let decoded = decode_image(&png, [0, 0]).expect("a real cover decodes");
         assert_eq!(decoded.width(), 1);
 
-        let bomb = png_claiming(8000, 4000);
+        let large = decode_image(&png_claiming(6000, 6000), [0, 0]).unwrap_err();
+        assert!(!matches!(
+            large.downcast_ref::<image::ImageError>(),
+            Some(image::ImageError::Limits(_))
+        ));
+
+        let bomb = png_claiming(10_000, 10_000);
         let err = decode_image(&bomb, [0, 0]).expect_err("a decompression bomb is refused");
         assert!(
             matches!(err.downcast_ref::<image::ImageError>(), Some(image::ImageError::Limits(_))),
@@ -605,7 +611,7 @@ mod tests {
         );
 
         assert_eq!(decode_limits([0, 0]).max_alloc, Some(MAX_IMAGE_ALLOC));
-        assert_eq!(decode_limits([5000, 5000]).max_alloc, Some(5000u64 * 5000 * 4));
+        assert_eq!(decode_limits([8000, 8000]).max_alloc, Some(8000u64 * 8000 * 4));
     }
 
     fn tiny_png() -> Vec<u8> {
