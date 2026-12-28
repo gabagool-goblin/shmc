@@ -48,7 +48,8 @@ pub(super) fn draw_rule_title(f: &mut Frame, app: &App, rule: Rect) {
     spans.push(Span::raw(" "));
     let width = spans.iter().map(|s| theme::str_width(&s.content)).sum::<usize>() as u16;
     f.render_widget(
-        Paragraph::new(Line::from(spans)),
+        // Paragraph would keep the rule under wide characters, and it is not redrawn later
+        Line::from(spans),
         Rect { x: rule.x + pad, y: rule.y, width, height: 1 }.intersection(rule),
     );
 }
