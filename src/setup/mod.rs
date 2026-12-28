@@ -189,7 +189,7 @@ async fn connect(server: account::Server) -> Option<(String, String)> {
         (_, false, _) => "remote, https",
     };
     println!("ok");
-    println!("  {} ({kind})", address.uri);
+    println!("  {} ({kind})", crate::redact::escape_field(&address.uri));
     println!("  Plex Media Server {version} ({})", crate::doctor::short_id(&server.machine_id));
     if address.relay {
         println!("  ! a relay is slow; shmc uses it because no direct address answered");

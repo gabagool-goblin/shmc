@@ -1,6 +1,6 @@
 //! Plex radio: artist and track stations and the play queues built from them.
 
-use super::client::{read_capped, redirect_error, PlexClient, MAX_XML_BYTES};
+use super::client::{parse_xml, read_capped, redirect_error, PlexClient, MAX_XML_BYTES};
 use super::models::{MediaContainer, Track, WirePlaylist};
 use anyhow::{bail, Context, Result};
 use std::collections::HashSet;
@@ -76,7 +76,6 @@ pub fn play_queue_from(c: MediaContainer) -> (Option<String>, Vec<(Track, String
     (c.play_queue_id, tracks)
 }
 
-/// A random (version 4) UUID.
 fn uuid_v4() -> std::io::Result<String> {
     let mut b = [0u8; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
@@ -225,7 +224,7 @@ impl PlexClient {
             bail!("Plex returned HTTP {status}");
         }
         let bytes = read_capped(resp, MAX_XML_BYTES, url.as_str()).await?;
-        quick_xml::de::from_reader(&bytes[..]).context("parsing the play queue")
+        parse_xml(&bytes).context("parsing the play queue")
     }
 }
 

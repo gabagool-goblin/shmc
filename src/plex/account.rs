@@ -172,7 +172,7 @@ impl PlexTv {
             .filter(|r| r.provides.split(',').any(|p| p == "server"))
             .filter_map(|r| {
                 Some(Server {
-                    name: r.name,
+                    name: crate::redact::escape_field(&r.name),
                     owned: r.owned,
                     machine_id: r.client_identifier,
                     token: r.access_token.filter(|t| !t.is_empty())?,

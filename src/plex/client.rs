@@ -185,6 +185,12 @@ pub(super) const MAX_XML_BYTES: u64 = 32 * 1024 * 1024;
 /// Ceiling for an image download; a cover is a few hundred kilobytes.
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 
+/// The error quotes the reply, which can hold control codes.
+pub(super) fn parse_xml<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    quick_xml::de::from_reader(bytes)
+        .map_err(|e| anyhow::anyhow!(crate::redact::escape_field(&e.to_string())))
+}
+
 pub(super) async fn read_capped(
     mut resp: reqwest::Response,
     max_bytes: u64,
@@ -311,7 +317,7 @@ impl PlexClient {
     pub(super) async fn get_xml(&self, path: &str) -> Result<MediaContainer> {
         let url = self.url_for(path)?;
         let bytes = self.send(url.as_str(), "application/xml", MAX_XML_BYTES).await?;
-        quick_xml::de::from_reader::<_, MediaContainer>(&bytes[..])
+        parse_xml(&bytes)
             .with_context(|| format!("parsing XML from {}", crate::redact::shown_url(url.as_str())))
     }
 
@@ -436,7 +442,7 @@ impl PlexClient {
             bail!("Plex returned HTTP {status}");
         }
         let bytes = read_capped(resp, MAX_XML_BYTES, url.as_str()).await?;
-        quick_xml::de::from_reader::<_, MediaContainer>(&bytes[..]).context("parsing Plex's reply")
+        parse_xml(&bytes).context("parsing Plex's reply")
     }
 
     /// Plex's 0 to 10, or `None` to clear.
@@ -610,7 +616,7 @@ impl PlexClient {
             .map(|d| Section {
                 // sections carry their id in `key` (ratingKey is absent here)
                 key: d.key,
-                title: d.title.unwrap_or_default(),
+                title: crate::redact::escape_field(&d.title.unwrap_or_default()),
             })
             .collect())
     }
@@ -805,8 +811,7 @@ impl PlexClient {
         let mut url = self.url_for("/hubs/search")?;
         url.query_pairs_mut().append_pair("query", query).append_pair("limit", "50");
         let bytes = self.send(url.as_str(), "application/xml", MAX_XML_BYTES).await?;
-        let c: MediaContainer =
-            quick_xml::de::from_reader(&bytes[..]).context("parsing search XML")?;
+        let c: MediaContainer = parse_xml(&bytes).context("parsing search XML")?;
         Ok(c.into_search_hits())
     }
 
@@ -818,7 +823,7 @@ impl PlexClient {
     async fn identity_raw(&self) -> Result<Id> {
         let url = self.url_for("/identity")?;
         let bytes = self.send(url.as_str(), "application/xml", MAX_XML_BYTES).await?;
-        Ok(quick_xml::de::from_reader(&bytes[..])?)
+        parse_xml(&bytes)
     }
 
     /// Unlike `identity`, a missing id is an error.
@@ -843,10 +848,9 @@ impl PlexClient {
     /// Machine id and version.
     pub async fn identity(&self) -> Result<(String, String)> {
         let id = self.identity_raw().await?;
-        Ok((
-            id.machine.unwrap_or_else(|| "unknown".into()),
-            id.version.unwrap_or_else(|| "unknown".into()),
-        ))
+        let shown =
+            |s: Option<String>| crate::redact::escape_field(s.as_deref().unwrap_or("unknown"));
+        Ok((shown(id.machine), shown(id.version)))
     }
 }
 
@@ -903,6 +907,29 @@ mod tests {
         let client = PlexClient::new("http://me:12#abc@127.0.0.1:1", "faketoken-login");
         let error = format!("{:#}", client.identity().await.unwrap_err());
         assert!(error.contains("%23") && !error.contains("abc"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn server_text_carries_no_terminal_codes() {
+        let (base, _, _) = testing::serve_full(|line| {
+            let body = if line.starts_with("GET /identity") {
+                "<MediaContainer machineIdentifier=\"m&#27;1\" version=\"1&#27;[31m\"/>"
+            } else {
+                "<MediaContainer><Directory key=\"7\" type=\"artist\" title=\"Mu&#27;sic\"/></MediaContainer>"
+            };
+            (200, body.into())
+        })
+        .await;
+        let client = PlexClient::new(&base, "faketoken-codes");
+        let (machine, version) = client.identity().await.unwrap();
+        let title = client.music_sections().await.unwrap().remove(0).title;
+        assert_eq!((machine.as_str(), version.as_str()), ("m\\u{1b}1", "1\\u{1b}[31m"));
+        assert_eq!(title, "Mu\\u{1b}sic");
+
+        let (base, _, _) = testing::serve_full(|_| (200, "<a></b\u{1b}[2J>".into())).await;
+        let error = PlexClient::new(&base, "faketoken-codes").music_sections().await.unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains("[2J") && !error.contains('\u{1b}'), "{error:?}");
     }
 
     async fn keyed_server(can_list: bool) -> (PlexClient, testing::Seen) {
