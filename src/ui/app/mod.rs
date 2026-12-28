@@ -272,6 +272,10 @@ pub enum Msg {
         rating: Option<u8>,
         title: String,
     },
+    RatingFailed {
+        rating_key: String,
+        error: String,
+    },
     Mpv(MpvEvent),
     MediaKey(MediaKey),
     Cava(Vec<u8>),
@@ -541,6 +545,7 @@ pub struct App {
     playlist_edit: playlist_edit::PlaylistEditor,
     /// Ratings known per rating key, from a track's metadata or a confirmed write.
     pub ratings: HashMap<String, Option<u8>>,
+    rating_writes: rating::RatingWrites,
     pub allow_writes: bool,
     /// Where playback reports go; None when `plex.report_playback` is off.
     pub reporter: Option<UnboundedSender<crate::plex::report::Report>>,
@@ -662,6 +667,7 @@ impl App {
             pending_rating: None,
             playlist_edit: playlist_edit::PlaylistEditor::default(),
             ratings: HashMap::new(),
+            rating_writes: Default::default(),
             allow_writes: false,
             reporter: None,
             mpris: mpris::Mpris::default(),

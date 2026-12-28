@@ -5,6 +5,7 @@ use super::{App, ListRef};
 use crate::config::RatingStyle;
 use crate::plex::models::HitKind;
 use crate::ui::views::{rating_glyphs, rating_short};
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// A "rate the track?" question. The key is fixed when it opens, so a track
@@ -13,6 +14,21 @@ pub(super) struct PendingRating {
     key: String,
     title: String,
     armed_at: Instant,
+}
+
+/// Ratings sent to Plex, one at a time per track.
+#[derive(Default)]
+pub(super) struct RatingWrites {
+    running: HashMap<String, RatingWrite>,
+    /// Rated in this run; a read that started earlier must not bring the old rating back.
+    saved: HashSet<String>,
+}
+
+struct RatingWrite {
+    sent: Option<u8>,
+    title: String,
+    /// Asked for while `sent` was on its way.
+    next: Option<Option<u8>>,
 }
 
 impl App {
@@ -70,7 +86,7 @@ impl App {
             self.transient("r rates tracks · R rates the playing track".into());
             return;
         };
-        let current = self.rating_for(&key, own);
+        let current = self.wanted_rating(&key).unwrap_or_else(|| self.rating_for(&key, own));
         self.ask_rating(key, title, current);
     }
 
@@ -83,7 +99,7 @@ impl App {
             return;
         };
         let (key, title) = (track.rating_key.clone(), track.title.clone());
-        let current = self.playing_rating();
+        let current = self.wanted_rating(&key).unwrap_or_else(|| self.playing_rating());
         self.ask_rating(key, title, current);
     }
 
@@ -136,11 +152,43 @@ impl App {
     }
 
     fn send_rating(&mut self, key: String, title: String, rating: Option<u8>) {
+        if let Some(w) = self.rating_writes.running.get_mut(&key) {
+            w.next = Some(rating);
+            return;
+        }
+        let write = RatingWrite { sent: rating, title: title.clone(), next: None };
+        self.rating_writes.running.insert(key.clone(), write);
         let _ = self.plex.tx.send(PlexCmd::Rate { key, rating, title });
+    }
+
+    fn wanted_rating(&self, key: &str) -> Option<Option<u8>> {
+        let w = self.rating_writes.running.get(key)?;
+        Some(w.next.unwrap_or(w.sent))
+    }
+
+    fn rating_answered(&mut self, key: &str, now: Option<Option<u8>>) {
+        let Some(w) = self.rating_writes.running.remove(key) else { return };
+        if let Some(next) = w.next.filter(|n| now != Some(*n)) {
+            self.send_rating(key.to_string(), w.title, next);
+        }
+    }
+
+    pub(super) fn rating_read(&mut self, key: &str, rating: Option<u8>) {
+        let w = &self.rating_writes;
+        if !w.running.contains_key(key) && !w.saved.contains(key) {
+            self.ratings.insert(key.to_string(), rating);
+        }
+    }
+
+    pub(super) fn rating_failed(&mut self, key: String, error: String) {
+        self.transient_err(format!("rating failed: {error}"));
+        self.rating_answered(&key, None);
     }
 
     /// The server confirmed a write.
     pub(super) fn rating_saved(&mut self, rating_key: String, rating: Option<u8>, title: String) {
+        self.rating_answered(&rating_key, Some(rating));
+        self.rating_writes.saved.insert(rating_key.clone());
         self.ratings.insert(rating_key, rating);
         let msg = match (self.ui.rating_style, rating) {
             (RatingStyle::One, Some(_)) => format!("starred: {title}"),
