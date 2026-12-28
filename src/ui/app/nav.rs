@@ -23,7 +23,6 @@ fn scroll_id(l: ListRef) -> ScrollId {
     }
 }
 
-/// The filter counter's label.
 fn scope_label(l: ListRef) -> &'static str {
     match l {
         ListRef::Queue => "Queue",
@@ -44,10 +43,9 @@ fn scope_label(l: ListRef) -> &'static str {
 impl App {
     pub fn load_albums(&mut self, artist_key: String) {
         self.browser.albums_for = Some(artist_key.clone());
-        self.browser.albums.clear(); // new artist = new album list
-        self.browser.tracks.items.clear();
+        self.browser.albums.clear();
+        self.browser.tracks.clear();
         self.drop_visual(ListRef::BTracks);
-        self.browser.tracks.state.select(None);
         self.browser.tracks_for = None;
         let _ = self.plex.tx.send(PlexCmd::LoadAlbums(artist_key));
     }
@@ -82,7 +80,6 @@ impl App {
         self.reveal(artist, album, track);
     }
 
-    /// Search results and the album view's tracks.
     pub(super) fn reveal_search(&mut self) {
         use crate::plex::HitKind;
         if let Some(d) = self.search.detail.as_ref() {
@@ -359,7 +356,6 @@ impl App {
         }
     }
 
-    /// Uses the pane height recorded by the last draw.
     pub(super) fn page(&mut self, dir: i32) {
         let l = self.active_list();
         let visible = self.scroll.visible(scroll_id(l)).max(1);
@@ -416,7 +412,6 @@ impl App {
         match self.tab {
             Tab::Browser => match self.browser.focus {
                 BrowserCol::Artists => {
-                    // like Enter, but no refetch when the albums shown are this artist's
                     let Some(real) = self.real_at(ListRef::BArtists) else { return };
                     let Some(a) = self.browser.artists.items.get(real) else { return };
                     if self.browser.albums_for.as_deref() == Some(a.rating_key.as_str()) {
@@ -465,7 +460,7 @@ impl App {
         if self.active_list() != ListRef::Queue {
             return;
         }
-        // also cancels a pending one-shot pin, or `o` then a move would pin the new cursor
+        // or `o` then a move would pin the new cursor
         self.scroll.release_top(ScrollId::Queue);
         if self.queue_follow {
             self.queue_follow = false;
@@ -624,7 +619,6 @@ impl App {
         }
     }
 
-    /// Esc / Backspace.
     pub(super) fn back(&mut self) {
         if self.tab == Tab::Discover && self.discover_back() {
             return;
@@ -667,7 +661,6 @@ impl App {
         Some((f.text.clone(), scope_label(l), f.len(total), total))
     }
 
-    /// Re-applies the active filter and puts the cursor on the first match.
     pub(super) fn refilter_active_and_reset(&mut self) {
         let l = self.active_list();
         self.refilter(l);
