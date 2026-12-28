@@ -298,7 +298,7 @@ pub fn spawn_plex_worker(
                         let mut keys = saved.tracks.clone();
                         keys.sort_unstable();
                         keys.dedup();
-                        match client.tracks_by_keys(&keys).await {
+                        match client.tracks_by_keys(&section, &keys).await {
                             Ok(tracks) => reply.send(QueueOutcome::Restored { tracks, saved }),
                             Err(e) => reply
                                 .send(QueueOutcome::Failed(format!("restoring the queue: {e:#}"))),
