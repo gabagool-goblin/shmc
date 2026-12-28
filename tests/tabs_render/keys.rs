@@ -37,11 +37,11 @@ async fn status_clears_on_next_key() {
     // disarm queue follow first; that has its own status
     app.handle_msg(key('j'));
     app.status = "Added: Starfall! 4".into();
-    app.handle_msg(key('j')); // plain navigation
+    app.handle_msg(key('j'));
     assert!(app.status.is_empty(), "navigation must dismiss the status");
 
     app.status = "Added: Starfall! 4".into();
-    app.handle_msg(key('D')); // an action that posts a message of its own
+    app.handle_msg(key('D'));
     assert!(app.status.contains("clear the queue"), "the new message must survive: {}", app.status);
 }
 
@@ -585,4 +585,22 @@ async fn o_finds_the_playing_track_in_discover_and_search() {
     app.search.state.select(Some(0));
     app.handle_msg(key('o'));
     assert_eq!(app.search.state.selected(), Some(5));
+}
+
+#[tokio::test]
+async fn g_letter_in_the_queue_pauses_follow() {
+    let mut app = new_app().await;
+    app.tab = Tab::Queue;
+    app.queue.items = (0..6).map(track).collect();
+    app.queue.items[4].title = "Meadow".into();
+    app.queue.state.select(Some(0));
+    app.current = Some(0);
+    app.stopped = false;
+
+    app.handle_msg(key('g'));
+    app.handle_msg(key('m'));
+    assert_eq!(app.queue.state.selected(), Some(4));
+    app.handle_msg(playlist_pos(1));
+    assert_eq!(app.current, Some(1));
+    assert_eq!(app.queue.state.selected(), Some(4));
 }
