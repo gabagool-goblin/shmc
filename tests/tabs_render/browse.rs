@@ -193,7 +193,7 @@ async fn unrelated_error_keeps_goto_jump() {
     app.queue.state.select(Some(0));
     app.tab = Tab::Queue;
 
-    app.handle_msg(key('b')); // the track is on album al1 of artist ar1
+    app.handle_msg(key('b'));
     assert_eq!(app.tab, Tab::Browser, "the jump has started");
 
     app.handle_msg(Msg::LoadFailed { key: "p9".into(), error: "loading playlists: boom".into() });
@@ -838,4 +838,41 @@ async fn narrow_album_rows_drop_artist_first() {
     let s = render(&mut app, 60, 30);
     let comp = row_with(&s, "(2020)");
     assert!(!comp.contains("Other"), "{comp}");
+}
+
+fn artists(n: usize) -> Vec<Artist> {
+    (0..n)
+        .map(|i| Artist {
+            rating_key: format!("a{i}"),
+            title: format!("Artist {i}"),
+            thumb: None,
+            plays: None,
+        })
+        .collect()
+}
+
+fn type_keys(app: &mut App, text: &str) {
+    for c in text.chars() {
+        app.handle_msg(key(c));
+    }
+}
+
+#[tokio::test]
+async fn opening_another_artist_drops_the_tracks_filter() {
+    let mut app = new_app().await;
+    app.tab = Tab::Browser;
+    app.browser.artists.items = artists(2);
+    app.browser.artists.state.select(Some(0));
+    app.browser.albums_for = Some("a0".into());
+    app.browser.tracks.items = (0..3).map(track).collect();
+    app.browser.tracks.state.select(Some(0));
+    app.browser.focus = BrowserCol::Tracks;
+
+    type_keys(&mut app, "/star");
+    app.handle_msg(enter());
+    type_keys(&mut app, "hhj");
+    app.handle_msg(enter());
+
+    assert_eq!(app.browser.albums_for.as_deref(), Some("a1"));
+    render(&mut app, 120, 30);
 }

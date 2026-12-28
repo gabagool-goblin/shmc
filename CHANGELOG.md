@@ -28,6 +28,7 @@ All notable changes to shmc are documented here. The format follows
 - Setting up a server with one music library no longer keeps the library number of the previous server.
 - Ctrl-U and other control keys no longer add letters to the token typed in `shmc setup`.
 - Saving in `shmc config` no longer says that every change waits for the next start; it names the settings that do.
+- shmc no longer crashes when another artist is opened in the Browser while an album's tracks are filtered.
 
 ## 0.5.0 — 2026-12-13
 
