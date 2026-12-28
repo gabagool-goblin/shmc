@@ -412,7 +412,7 @@ impl App {
                         .unwrap_or_else(|| "track".into());
                     // with repeat mpv wraps; the streak limit ends an all-failing queue
                     let more = (self.loop_playlist && self.queue.items.len() > 1)
-                        || marker.map_or(!self.queue.items.is_empty(), |f| {
+                        || self.current.or(marker).map_or(!self.queue.items.is_empty(), |f| {
                             f + 1 < self.queue.items.len()
                         });
                     tracing::info!(
