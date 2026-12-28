@@ -7,19 +7,19 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::plex::account::{self, PlexTv};
 use crate::plex::PlexClient;
+use crate::redact::shown_server;
 
 mod keys;
 mod prompt;
 mod questions;
 
 pub(crate) use keys::{backup_config, get_by_key, set_by_key};
-use prompt::{confirm, prompt, prompt_secret};
+use prompt::{ask_server, confirm, prompt, prompt_secret};
 
 pub fn can_prompt() -> bool {
     io::stdin().is_terminal()
 }
 
-/// What to print when there is no terminal to prompt on.
 pub fn hint(path: &Path) -> String {
     format!(
         "config not found at {}\n\nRun 'shmc config' in a terminal to set it up, or create the file:\n  \
@@ -87,14 +87,14 @@ async fn typed(existing: Option<&Config>) -> Result<(String, String, bool)> {
     println!("(View XML, then copy the X-Plex-Token=... value from the URL).");
     println!();
 
-    let server = prompt("Plex server URL", d_server)?;
+    let server = ask_server(&mut io::stdin().lock(), &mut io::stdout(), d_server)?;
     if let Some(warning) = crate::config::plain_http_warning(&server) {
         println!("  ! {warning}");
         println!();
     }
     let token = prompt_secret("Plex token", d_token)?;
 
-    print!("checking {server} ... ");
+    print!("checking {} ... ", shown_server(&server));
     io::stdout().flush().ok();
     let client = PlexClient::new(&server, &token);
     let answered = match client.identity().await {

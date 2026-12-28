@@ -379,7 +379,6 @@ fn log_tail(path: &std::path::Path, lines: usize) -> std::io::Result<Vec<String>
 
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Redacts every write: `shmc.log` is pasted into bug reports.
 struct RedactedLog<W>(W);
 
 impl<W: std::io::Write> std::io::Write for RedactedLog<W> {
@@ -458,7 +457,10 @@ async fn start(cfg: config::Config, client_id: Option<String>) -> Result<Started
                 );
                 s.key.clone()
             }
-            None => bail!("no music library on {}; add one in Plex first", cfg.plex.server),
+            None => bail!(
+                "no music library on {}; add one in Plex first",
+                redact::shown_server(&cfg.plex.server)
+            ),
         }
     };
 

@@ -1,41 +1,51 @@
-//! Keeps the Plex token out of the log file and `shmc log` output.
+//! Keeps the Plex token and a login in the server address out of logs and messages.
 
 pub const PLACEHOLDER: &str = "<redacted>";
 
 const KEY: &str = "X-Plex-Token=";
 
-/// The value ends at `&`, a quote, whitespace or the end.
 pub fn redact_secrets(text: &str) -> String {
-    if !text.contains(KEY) {
-        return text.to_string();
-    }
+    let text = redact_after(text, KEY, |tail| {
+        let end = tail.find(|c: char| matches!(c, '&' | '"' | '\'') || c.is_whitespace());
+        Some(end.unwrap_or(tail.len()))
+    });
+    // An apostrophe can be part of the password: `Url` does not encode it.
+    redact_after(&text, "://", |tail| {
+        let end = tail.find(|c: char| matches!(c, '/' | '?' | '#' | '"') || c.is_whitespace());
+        tail[..end.unwrap_or(tail.len())].rfind('@')
+    })
+}
 
+/// For `plex.server` as typed: a login in a mistyped address can hold any character, so
+/// everything up to the last `@` is hidden.
+pub fn shown_server(server: &str) -> String {
+    let start = ["http://", "https://"].iter().find(|s| server.starts_with(**s));
+    let (scheme, rest) = server.split_at(start.map_or(0, |s| s.len()));
+    match rest.rfind('@') {
+        Some(at) => shown_url(&format!("{scheme}{PLACEHOLDER}{}", &rest[at..])),
+        None => shown_url(server),
+    }
+}
+
+/// `secret` is the length of the secret at the start of what follows each `mark`.
+fn redact_after(text: &str, mark: &str, secret: impl Fn(&str) -> Option<usize>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(KEY) {
-        let value_at = at + KEY.len();
-        out.push_str(&rest[..value_at]);
-        let tail = &rest[value_at..];
-        let end = tail
-            .find(|c: char| c == '&' || c == '"' || c == '\'' || c.is_whitespace())
-            .unwrap_or(tail.len());
-        out.push_str(PLACEHOLDER);
-        rest = &tail[end..];
+    while let Some(at) = rest.find(mark) {
+        let (before, tail) = rest.split_at(at + mark.len());
+        out.push_str(before);
+        rest = tail;
+        if let Some(end) = secret(tail) {
+            out.push_str(PLACEHOLDER);
+            rest = &tail[end..];
+        }
     }
     out.push_str(rest);
     out
 }
 
-/// No token in the query and no password in the userinfo.
-pub fn redact_url(url: &str) -> String {
-    let url = redact_secrets(url);
-    let Some(scheme_end) = url.find("://") else { return url };
-    let host_at = scheme_end + 3;
-    let host_end = url[host_at..].find(['/', '?', '#']).map_or(url.len(), |i| host_at + i);
-    match url[host_at..host_end].rfind('@') {
-        Some(at) => format!("{}{PLACEHOLDER}{}", &url[..host_at], &url[host_at + at..]),
-        None => url,
-    }
+pub fn shown_url(url: &str) -> String {
+    escape_field(&redact_secrets(url))
 }
 
 /// A newline in a title must not forge a log line, nor an escape reach the terminal.
@@ -99,14 +109,32 @@ mod tests {
     }
 
     #[test]
-    fn server_url_loses_token_and_password() {
+    fn redacts_the_login_in_a_url() {
         assert_eq!(
-            redact_url("https://me:hunter2@plex.example:32400/web?X-Plex-Token=abc"),
-            "https://<redacted>@plex.example:32400/web?X-Plex-Token=<redacted>"
+            redact_secrets("GET https://me:hunter2@plex:32400/web?X-Plex-Token=abc: refused"),
+            "GET https://<redacted>@plex:32400/web?X-Plex-Token=<redacted> refused"
         );
-        assert_eq!(redact_url("http://host:32400"), "http://host:32400");
-        // an `@` in the path is not userinfo
-        assert_eq!(redact_url("http://host/a@b"), "http://host/a@b");
+        assert_eq!(redact_secrets("open 'http://me:p@ss@plex'"), "open 'http://<redacted>@plex'");
+        assert_eq!(redact_secrets("GET http://me:pa'ss@plex/x"), "GET http://<redacted>@plex/x");
+        for text in ["http://host:32400", "http://host/a@b", "see http://host for a@b"] {
+            assert_eq!(redact_secrets(text), text);
+        }
+    }
+
+    #[test]
+    fn shown_server_hides_the_login_in_any_spelling() {
+        for (server, shown) in [
+            ("https://me:hunter2@plex:32400", "https://<redacted>@plex:32400"),
+            ("http://me:pa'ss \"x@plex", "http://<redacted>@plex"),
+            ("http://me:pa/ss@plex", "http://<redacted>@plex"),
+            ("me:hunter2@plex:32400", "<redacted>@plex:32400"),
+            ("http:/me:hunter2@plex:32400", "<redacted>@plex:32400"),
+            ("http://me:12#abc@plex", "http://<redacted>@plex"),
+            ("http://plex?X-Plex-Token=abc", "http://plex?X-Plex-Token=<redacted>"),
+            ("http://plex:32400", "http://plex:32400"),
+        ] {
+            assert_eq!(shown_server(server), shown);
+        }
     }
 
     #[test]

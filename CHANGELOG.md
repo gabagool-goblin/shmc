@@ -23,6 +23,7 @@ All notable changes to shmc are documented here. The format follows
 - A long saved queue is restored about twice as fast.
 - When Plex refuses to add tracks to a playlist, the message no longer says it refused to create one.
 - `-log-file`, `--include` and `--` in `mpv.extra_args` can no longer make mpv write the Plex token to a log.
+- A user name and password in `plex.server` no longer show in `shmc config --check`, error messages or the logs.
 
 ## 0.5.0 — 2026-12-13
 

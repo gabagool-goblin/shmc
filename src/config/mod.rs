@@ -34,15 +34,12 @@ pub struct Config {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlexConfig {
-    /// Base URL of the Plex Media Server, e.g. "http://192.168.1.100:32400"
     pub server: String,
-    /// X-Plex-Token with access to the server
     pub token: String,
     /// Empty uses the first music library.
     pub music_section: String,
     /// Ratings, radio and playlist changes.
     pub allow_writes: bool,
-    /// Send plays to Plex for play counts, last played and Now Playing.
     pub report_playback: bool,
 }
 
@@ -50,7 +47,7 @@ impl std::fmt::Debug for PlexConfig {
     /// The token never appears in a debug dump.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PlexConfig")
-            .field("server", &crate::redact::redact_url(&self.server))
+            .field("server", &crate::redact::shown_server(&self.server))
             .field("token", &token_label(&self.token))
             .field("music_section", &self.music_section)
             .field("allow_writes", &self.allow_writes)
@@ -71,7 +68,7 @@ impl std::fmt::Debug for Config {
     }
 }
 
-/// Never any of the token's characters: this text is pasted into bug reports.
+/// Goes into bug reports.
 pub(crate) fn token_label(token: &str) -> &'static str {
     if token.is_empty() {
         "(missing)"
@@ -80,7 +77,6 @@ pub(crate) fn token_label(token: &str) -> &'static str {
     }
 }
 
-/// What the header shows for the volume (`ui.volume_display`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VolumeDisplay {
     Meter,
@@ -88,7 +84,6 @@ pub enum VolumeDisplay {
     Both,
 }
 
-/// What the header shows for the playing track's rating (`ui.rating_style`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RatingStyle {
     Five,
@@ -101,9 +96,8 @@ pub enum RatingStyle {
 pub struct UiConfig {
     /// vim's scrolloff, clamped to (pane_height - 1) / 2.
     pub scrolloff: usize,
-    /// Centre the cursor on `o` in Browser and Playlists.
+    /// On `o`, in Browser and Playlists.
     pub center_cursor: bool,
-    /// Keep the Queue pinned to the playing row as playback moves.
     pub auto_follow: bool,
     pub restore_queue: bool,
     pub check_for_updates: bool,
@@ -120,7 +114,7 @@ pub struct UiConfig {
     /// Art width in percent: the cap when square, the split otherwise.
     pub art_pct: u16,
     pub art_square: bool,
-    /// Show title/artist/album below a width-capped square cover.
+    /// Only below a width-capped square cover.
     pub art_metadata: bool,
     /// Padding on the art's limiting axis, in pixels.
     pub art_pad_px: u16,
@@ -128,27 +122,24 @@ pub struct UiConfig {
     pub visualizer_pct: u16,
     /// "adaptive" (as many bars as fit) or "spread" (up to `visualizer_bars`).
     pub visualizer_mode: String,
-    /// Most bars spread mode shows.
     pub visualizer_bars: u16,
     /// Spread mode: "bar" or "gap", whichever keeps its set size.
     pub visualizer_anchor: String,
-    /// Minimum bar width in cells.
+    /// At least, in cells.
     pub visualizer_bar_width: u16,
-    /// Minimum gap between bars in cells.
+    /// At least, in cells.
     pub visualizer_bar_gap: u16,
     /// "year", "year_desc" or "title".
     pub album_sort: String,
-    /// Group an artist's albums by release type in the Browser.
     pub release_types: bool,
     /// After this many seconds `<` restarts the track (0 = always go back).
     pub prev_restart_secs: u64,
-    /// Playlist numbering: "position" (1..N) or "none".
+    /// "position" (1..N) or "none".
     pub playlist_numbering: String,
-    /// Playlists tab: tracks fetched for the hover preview (0 = preview off).
+    /// 0 = preview off.
     pub preview_tracks: usize,
-    /// Debounce for the preview after moving the playlist cursor, in ms.
     pub preview_debounce_ms: u64,
-    /// Ask before queueing a playlist with more tracks than this (0 = never).
+    /// In tracks (0 = never).
     pub confirm_playlist_over: usize,
     /// Title, Artist and Album widths; 0 hides a column, but not all three.
     pub column_weights: Vec<i64>,
@@ -200,7 +191,7 @@ pub fn default_queue_columns() -> Vec<String> {
     ["title", "artist", "album", "len"].map(String::from).to_vec()
 }
 
-/// What is wrong with a `ui.queue_columns` value, if anything (keys, not values).
+/// Names the key, never the value.
 pub fn queue_columns_problem(cols: &[String]) -> Option<String> {
     if cols.is_empty() {
         return Some("ui.queue_columns is empty".into());
@@ -224,7 +215,7 @@ pub fn queue_columns_problem(cols: &[String]) -> Option<String> {
 /// Keeps the arithmetic far from overflowing.
 const COLUMN_WEIGHT_MAX: i64 = 10_000;
 
-/// What is wrong with a `ui.column_weights` value, if anything (keys, not values).
+/// Names the key, never the value.
 pub fn column_weights_problem(weights: &[i64]) -> Option<String> {
     if weights.len() != 3 {
         return Some("ui.column_weights needs three numbers: Title, Artist, Album".into());
@@ -273,7 +264,7 @@ impl UiConfig {
         self.mode_flags.eq_ignore_ascii_case("words")
     }
 
-    /// Problems for `shmc config --check`: keys only, never values.
+    /// Names the keys, never the values.
     pub fn enum_problems(&self) -> Vec<String> {
         let mut out = Vec::new();
         if !["bar", "gap"].contains(&self.visualizer_anchor.as_str()) {
@@ -285,7 +276,6 @@ impl UiConfig {
         out
     }
 
-    /// The configured weights, or the default when they are not valid.
     pub fn effective_column_weights(&self) -> [u32; 3] {
         let w = if column_weights_problem(&self.column_weights).is_none() {
             &self.column_weights[..]
@@ -295,7 +285,6 @@ impl UiConfig {
         [w[0] as u32, w[1] as u32, w[2] as u32]
     }
 
-    /// The configured columns, or the default when the list is not valid.
     pub fn effective_queue_columns(&self) -> Vec<QueueColumn> {
         if queue_columns_problem(&self.queue_columns).is_some() {
             return QueueColumn::DEFAULT.to_vec();
@@ -303,7 +292,6 @@ impl UiConfig {
         self.queue_columns.iter().filter_map(|n| QueueColumn::parse(n)).collect()
     }
 
-    /// Whether the effective columns show no text column at the effective weights.
     pub fn queue_columns_all_hidden(&self) -> bool {
         let w = self.effective_column_weights();
         !self.effective_queue_columns().iter().any(|c| c.text_index().is_some_and(|i| w[i] > 0))
@@ -378,7 +366,7 @@ impl Default for UiConfig {
 pub struct MpvConfig {
     pub path: String,
     pub extra_args: Vec<String>,
-    /// Startup volume (0-100)
+    /// 0-100, at startup.
     pub volume: f64,
     pub loudness_leveling: String,
     pub leveling_preamp: f64,
@@ -391,9 +379,9 @@ pub const LEVELING_PREAMP_DB: (f64, f64) = (-15.0, 15.0);
 pub struct AlbumArtConfig {
     /// auto | kitty | iterm2 | sixel | halfblocks | none
     pub backend: String,
-    /// Maximum art size in pixels [width, height]; [0, 0] = no limit
+    /// [width, height]; [0, 0] = no limit.
     pub max_size_px: [u32; 2],
-    /// Art cache size in MiB, least recently used evicted first (0 = no cache).
+    /// In MiB (0 = no cache).
     pub cache_mb: u64,
 }
 
@@ -423,7 +411,7 @@ impl MpvConfig {
         }
     }
 
-    /// Problems for `shmc config --check`: keys only, never values.
+    /// Names the keys, never the values.
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
         if crate::playback::Leveling::parse(&self.loudness_leveling).is_none() {
@@ -454,10 +442,8 @@ pub struct ThemeConfig {
     /// Interaction: the cursor, the active tab, the filled progress bar, icons.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
-    /// Text drawn on an accent background.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_accent: Option<String>,
-    /// Default content.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// Dimmed content and the inactive tab.
@@ -468,7 +454,6 @@ pub struct ThemeConfig {
     pub secondary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Pane and box outlines.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border: Option<String>,
     /// The cursor of a pane that does not have keyboard focus.
@@ -714,10 +699,8 @@ impl ThemeConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CavaConfig {
-    /// Enable the visualizer (requires the `cava` binary)
     pub enabled: bool,
     pub path: String,
-    /// Visualizer frames per second.
     pub framerate: u32,
     /// Audio source; empty = the platform default.
     pub source: String,
@@ -804,7 +787,7 @@ impl CavaConfig {
         s
     }
 
-    /// Problems for `shmc config --check`: keys only, never values.
+    /// Names the keys, never the values.
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
         if self.framerate() != self.framerate {

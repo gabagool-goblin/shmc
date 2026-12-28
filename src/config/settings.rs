@@ -6,7 +6,6 @@ use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingRow {
-    /// Dotted key, e.g. `ui.art_pct`.
     pub key: String,
     pub current: String,
     pub default: Option<String>,
@@ -20,7 +19,7 @@ impl SettingRow {
     }
 }
 
-/// The user's access to the server, not preferences: a restore keeps them.
+/// A restore keeps them.
 pub const NO_DEFAULT: &[&str] = &["plex.server", "plex.token", "plex.music_section"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +73,6 @@ impl Config {
         crate::inventory::NEXT_START.into_iter().filter(|k| differs(k)).collect()
     }
 
-    /// The tunables at their defaults, keeping [`NO_DEFAULT`].
     pub fn restored(&self) -> Config {
         let mut next =
             Config { plex: self.plex.clone(), keys: self.keys.clone(), ..Config::default() };
@@ -86,7 +84,7 @@ impl Config {
         self.theme.dir = Some(themes_dir_for(path));
     }
 
-    /// Every setting with its current and default value, sorted by dotted key.
+    /// Sorted by dotted key.
     pub fn setting_rows(&self) -> Vec<SettingRow> {
         let shipped = shipped_settings();
         let (base, _) = crate::ui::theme::base_appearance(&self.theme);
@@ -118,12 +116,11 @@ impl Config {
             .collect()
     }
 
-    /// For `shmc config --list` and the editor's `l` key, shaped for a bug report.
     pub fn settings_list(&self) -> String {
         let mut rows = self.setting_rows();
-        // Only here, not in the rows: the config screen edits those.
+        // Not in `setting_rows`: the config screen edits those.
         for row in rows.iter_mut().filter(|r| r.key == "plex.server") {
-            row.current = crate::redact::redact_url(&row.current);
+            row.current = crate::redact::shown_server(&row.current);
         }
         let (keymap, _) = crate::ui::keymap::Keymap::from_table(&self.keys);
         for (ctx, _, _) in crate::ui::keymap::SECTIONS {
@@ -168,7 +165,6 @@ impl Config {
         out
     }
 
-    /// Reset the tunables in place and report what changed. Writes nothing.
     pub fn restore_defaults(&mut self) -> Vec<SettingChange> {
         let before: BTreeMap<String, String> =
             self.setting_rows().into_iter().map(|row| (row.key, row.current)).collect();
@@ -184,7 +180,7 @@ impl Config {
             .collect()
     }
 
-    /// `None` for an unknown key, no default, or already the default. Writes nothing.
+    /// `None` for an unknown key, no default, or already the default.
     pub fn restore_one(&mut self, key: &str) -> Option<SettingChange> {
         let row = self.setting_rows().into_iter().find(|r| r.key == key)?;
         let dropped = key.strip_prefix("theme.").and_then(|role| {
@@ -211,16 +207,13 @@ impl Config {
         Some(SettingChange { key: row.key, from: row.current, to })
     }
 
-    /// Dotted keys to display values, token redacted.
     pub(crate) fn flat_settings(&self) -> BTreeMap<String, String> {
         let mut safe = self.clone();
-        // Pasted into bug reports: no fragment of the token.
         safe.plex.token = token_label(&safe.plex.token).to_string();
         let mut out = BTreeMap::new();
         if let Ok(table) = toml::Table::try_from(&safe) {
             flatten_settings(&table, "", &mut out);
         }
-        // Keybindings are not settings; `settings_list` appends them.
         out.retain(|key, _| !key.starts_with("keys."));
         // An unset colour is the theme's: show what is in force.
         let (effective, _) = crate::ui::theme::appearance_from_config(&self.theme);
@@ -242,7 +235,6 @@ impl Config {
     }
 }
 
-/// Flattened defaults: the shipped config does not change at runtime.
 fn shipped_settings() -> &'static BTreeMap<String, String> {
     static SHIPPED: std::sync::OnceLock<BTreeMap<String, String>> = std::sync::OnceLock::new();
     SHIPPED.get_or_init(|| Config::default().flat_settings())
@@ -397,7 +389,6 @@ mod tests {
         assert!(!list.contains("s3cr"), "not even a prefix: {list}");
         assert!(list.contains("(set)"), "{list}");
 
-        // A URL pasted from Plex Web can carry the token and a password.
         let cfg = Config {
             plex: PlexConfig {
                 server: "https://me:hunter2@host:32400/?X-Plex-Token=s3cr3t-in-url".into(),
