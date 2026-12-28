@@ -1,6 +1,7 @@
 use super::models::*;
 use super::report::Report;
 use anyhow::{bail, Context, Result};
+use std::collections::HashSet;
 use url::Url;
 
 pub const PRODUCT: &str = "shmc";
@@ -699,11 +700,29 @@ impl PlexClient {
         c.tracks.into_iter().next().map(|t| t.into_track()).context("no track found")
     }
 
-    /// Missing keys are skipped; an error when Plex has none of them.
-    pub async fn tracks_by_keys(&self, keys: &[String]) -> Result<Vec<Track>> {
+    /// In any order. Missing keys are skipped; an error when Plex has none of them.
+    pub async fn tracks_by_keys(&self, section: &str, keys: &[String]) -> Result<Vec<Track>> {
         let mut tracks = Vec::with_capacity(keys.len());
+        let mut left: HashSet<&str> = keys.iter().map(String::as_str).collect();
+        for batch in keys.chunks(LIST_PAGE_SIZE) {
+            match self.listed_tracks(section, batch).await {
+                Ok(listed) => {
+                    tracks
+                        .extend(listed.into_iter().filter(|t| left.remove(t.rating_key.as_str())));
+                }
+                Err(e) if e.is::<reqwest::Error>() => return Err(e),
+                Err(e) => {
+                    tracing::debug!("cannot list tracks by id: {e:#}");
+                    break;
+                }
+            }
+        }
+
+        // The listing can leave tracks out, such as those of another library.
+        let left: Vec<&str> =
+            keys.iter().map(String::as_str).filter(|k| left.contains(k)).collect();
         let mut missing = None;
-        for batch in keys.chunks(MULTI_KEY_BATCH) {
+        for batch in left.chunks(MULTI_KEY_BATCH) {
             match self.get_xml(&format!("/library/metadata/{}", batch.join(","))).await {
                 Ok(c) => tracks.extend(c.into_tracks()),
                 Err(e) if e.is::<NotFound>() => missing = Some(e),
@@ -714,6 +733,19 @@ impl PlexClient {
             Some(e) if tracks.is_empty() => Err(e),
             _ => Ok(tracks),
         }
+    }
+
+    /// Much faster than `/library/metadata/<keys>`.
+    async fn listed_tracks(&self, section: &str, keys: &[String]) -> Result<Vec<Track>> {
+        let c = self
+            .get_xml(&format!(
+                "/library/sections/{section}/all?type=10&id={}\
+                 &X-Plex-Container-Start=0&X-Plex-Container-Size={}",
+                keys.join(","),
+                keys.len()
+            ))
+            .await?;
+        Ok(c.into_tracks())
     }
 
     pub async fn artist(&self, rating_key: &str) -> Result<Artist> {
@@ -864,37 +896,70 @@ mod tests {
         assert!(PlexClient::new(&base, "faketoken-ping").ping().await);
     }
 
-    #[tokio::test]
-    async fn tracks_by_keys_asks_in_batches() {
-        let (base, seen, _) = testing::serve_full(|line| {
-            let keys = line.split(' ').nth(1).unwrap().trim_start_matches("/library/metadata/");
-            if keys.starts_with("gone") {
-                return (404, String::new());
-            }
+    async fn keyed_server(can_list: bool) -> (PlexClient, testing::Seen) {
+        let (base, seen, _) = testing::serve_full(move |line| {
+            let path = line.split(' ').nth(1).unwrap();
+            let listing = path.strip_prefix("/library/sections/1/all?type=10&id=");
+            let keys = match listing {
+                Some(_) if !can_list => return (400, String::new()),
+                Some(query) => query.split('&').next().unwrap(),
+                None => path.trim_start_matches("/library/metadata/"),
+            };
             let tracks: String = keys
                 .split(',')
-                .map(|k| {
-                    format!(
-                        "<Track ratingKey=\"{k}\" key=\"/library/metadata/{k}\" title=\"T{k}\"/>"
-                    )
+                .filter(|k| {
+                    !k.starts_with("gone") && !(listing.is_some() && k.starts_with("other"))
                 })
+                .map(|k| format!("<Track ratingKey=\"{k}\" key=\"{k}\" title=\"T{k}\"/>"))
                 .collect();
+            if tracks.is_empty() && listing.is_none() {
+                return (404, String::new());
+            }
             (200, format!("<MediaContainer>{tracks}</MediaContainer>"))
         })
         .await;
-        let client = PlexClient::new(&base, "faketoken-keys");
-        let keys: Vec<String> = (1..=MULTI_KEY_BATCH + 1).map(|k| k.to_string()).collect();
+        (PlexClient::new(&base, "faketoken-keys"), seen)
+    }
 
-        let tracks = client.tracks_by_keys(&keys).await.unwrap();
-        let got: Vec<String> = tracks.into_iter().map(|t| t.rating_key).collect();
-        assert_eq!(got, keys);
-        assert_eq!(seen.lock().unwrap().len(), 2);
+    async fn found(client: &PlexClient, keys: &[String]) -> Vec<String> {
+        let tracks = client.tracks_by_keys("1", keys).await.unwrap();
+        tracks.into_iter().map(|t| t.rating_key).collect()
+    }
 
+    #[tokio::test]
+    async fn tracks_by_keys_lists_them_and_asks_only_for_the_rest() {
+        let (client, seen) = keyed_server(true).await;
+        let mut keys: Vec<String> = (0..=LIST_PAGE_SIZE).map(|k| k.to_string()).collect();
+        assert_eq!(found(&client, &keys).await, keys);
+        assert!(!seen.lock().unwrap().iter().any(|l| l.contains("/library/metadata/")));
+
+        keys.push("other1".into());
+        assert_eq!(found(&client, &keys).await, keys);
+        let last = seen.lock().unwrap().last().unwrap().clone();
+        assert!(last.starts_with("GET /library/metadata/other1 "), "{last}");
+    }
+
+    #[tokio::test]
+    async fn tracks_by_keys_works_without_the_listing() {
+        let (client, _) = keyed_server(false).await;
+        let keys: Vec<String> = (0..=MULTI_KEY_BATCH).map(|k| k.to_string()).collect();
+        assert_eq!(found(&client, &keys).await, keys);
+    }
+
+    #[tokio::test]
+    async fn tracks_by_keys_asks_a_dead_server_once() {
+        let client = PlexClient::new("http://127.0.0.1:1", "faketoken-keys");
+        let error = client.tracks_by_keys("1", &["5".into()]).await.unwrap_err().to_string();
+        assert!(error.contains("/library/sections/1/all"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn tracks_by_keys_skips_missing_tracks() {
+        let (client, _) = keyed_server(true).await;
         let gone: Vec<String> = (0..MULTI_KEY_BATCH).map(|k| format!("gone{k}")).collect();
-        assert!(client.tracks_by_keys(&gone).await.is_err());
-        let some_gone = [gone, keys].concat();
-        let tracks = client.tracks_by_keys(&some_gone).await.unwrap();
-        assert_eq!(tracks.len(), MULTI_KEY_BATCH + 1);
+        assert!(client.tracks_by_keys("1", &gone).await.is_err());
+        let some_gone = [gone, vec!["5".into(), "other1".into()]].concat();
+        assert_eq!(found(&client, &some_gone).await, ["5", "other1"]);
     }
 }
 
