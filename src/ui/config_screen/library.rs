@@ -166,7 +166,7 @@ pub(super) fn fetch_libraries(
     let rt =
         tokio::runtime::Runtime::new().map_err(|_| "could not start the lookup".to_string())?;
     rt.block_on(async {
-        let client = crate::plex::client::PlexClient::new(server, token);
+        let client = crate::plex::PlexClient::new(server, token);
         match tokio::time::timeout(timeout, client.music_sections()).await {
             Err(_) => Err("the server did not answer in time".to_string()),
             Ok(Err(_)) => {

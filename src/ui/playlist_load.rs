@@ -205,7 +205,7 @@ pub async fn run(client: PlexClient, tx: UnboundedSender<Msg>, req: PlaylistRequ
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plex::client::testing::{playlist_xml, serve_pages};
+    use crate::plex::testing::{playlist_xml, serve_pages};
     use std::sync::Mutex;
     use tokio::sync::mpsc::unbounded_channel;
 

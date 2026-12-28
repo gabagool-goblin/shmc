@@ -72,7 +72,7 @@
 | `src/doctor.rs` | The `shmc config --check` checks |
 | `src/cache.rs` | Private dirs and files |
 | `src/redact.rs` | Token redaction |
-| `src/plex/` | The client (`client.rs`), the XML models (`models.rs`) and sonic analysis (`sonic.rs`) |
+| `src/plex/` | Requests, redirects and size limits (`http.rs`), library reads (`client.rs`), playlist writes (`playlist_save.rs`, `playlist_edit.rs`), the XML models (`models.rs`) and sonic analysis (`sonic.rs`) |
 | `src/playback/` | `mpv.rs` drives mpv; `cava.rs` runs the visualizer; `mpris/` publishes MPRIS on Linux |
 | `src/ui/app/` | State, keys, actions |
 | `src/ui/queue_seq.rs` | Queue request order |

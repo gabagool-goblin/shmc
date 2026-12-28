@@ -299,7 +299,7 @@ fn albums_of(c: MediaContainer) -> Vec<Album> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plex::client::testing::serve_full;
+    use crate::plex::testing::serve_full;
 
     const TRACKS: &str = "<MediaContainer totalSize=\"9299\"><Track ratingKey=\"1\" key=\"/library/metadata/1\" title=\"T\" lastViewedAt=\"1763800000\"/></MediaContainer>";
 

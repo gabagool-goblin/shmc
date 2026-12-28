@@ -384,7 +384,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plex::client::testing::serve_full;
+    use crate::plex::testing::serve_full;
     use tokio::sync::mpsc::unbounded_channel;
 
     const KEY: &str = "/library/sections/1/stations/8";

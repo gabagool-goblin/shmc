@@ -1,6 +1,6 @@
 //! Plex Pass sonic analysis and the server's Plex Pass features.
 
-use super::client::{NotFound, PlexClient};
+use super::http::{NotFound, PlexClient};
 use super::models::{MediaContainer, SearchHit, Track};
 use anyhow::{Context, Result};
 
@@ -104,7 +104,7 @@ impl PlexClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plex::client::testing::serve_full;
+    use crate::plex::testing::serve_full;
 
     fn track_xml(key: &str) -> String {
         format!(

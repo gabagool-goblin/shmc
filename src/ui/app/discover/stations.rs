@@ -120,7 +120,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plex::client::testing::serve_full;
+    use crate::plex::testing::serve_full;
     use tokio::sync::mpsc::unbounded_channel;
 
     fn queue_xml(n: usize) -> String {
@@ -134,10 +134,7 @@ mod tests {
         format!("<MediaContainer playQueueID=\"9\">{tracks}</MediaContainer>")
     }
 
-    async fn server(
-        features: &'static str,
-        n: usize,
-    ) -> (String, crate::plex::client::testing::Seen) {
+    async fn server(features: &'static str, n: usize) -> (String, crate::plex::testing::Seen) {
         let (base, seen, _) = serve_full(move |line| {
             let body = if line.starts_with("GET / ") {
                 format!("<MediaContainer ownerFeatures=\"{features}\"/>")
