@@ -33,7 +33,20 @@ pub(super) fn ask(
     }
 }
 
-/// Read with echo off.
+/// The login in the `saved` address is not shown.
+pub(super) fn ask_server(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    saved: Option<&str>,
+) -> Result<String> {
+    let shown = saved.map(crate::redact::shown_server);
+    let typed = ask(input, out, "Plex server URL", shown.as_deref())?;
+    Ok(match saved {
+        Some(saved) if Some(&typed) == shown.as_ref() => saved.to_string(),
+        _ => typed,
+    })
+}
+
 pub(super) fn prompt_secret(label: &str, default: Option<&str>) -> Result<String> {
     use crossterm::event::{self, Event, KeyCode, KeyModifiers};
     use crossterm::terminal;
@@ -99,5 +112,23 @@ pub(super) fn ask_yes_no(
             "n" | "no" => return Ok(false),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enter_keeps_the_login_in_the_saved_address_without_showing_it() {
+        let saved = Some("https://me:hunter2@plex:32400");
+        let answer = |typed: &str| {
+            let mut out = Vec::new();
+            let server = ask_server(&mut typed.as_bytes(), &mut out, saved).unwrap();
+            assert!(!String::from_utf8(out).unwrap().contains("hunter2"));
+            server
+        };
+        assert_eq!(answer("\n"), "https://me:hunter2@plex:32400");
+        assert_eq!(answer("http://other:32400\n"), "http://other:32400");
     }
 }

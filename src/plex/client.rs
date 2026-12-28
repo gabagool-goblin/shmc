@@ -193,7 +193,7 @@ pub(super) async fn read_capped(
     let too_big = || {
         anyhow::anyhow!(
             "response from {} is larger than {} MiB; refusing it",
-            crate::redact::escape_field(url),
+            crate::redact::shown_url(url),
             max_bytes / (1024 * 1024)
         )
     };
@@ -201,10 +201,8 @@ pub(super) async fn read_capped(
         return Err(too_big());
     }
     let mut body = Vec::new();
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .with_context(|| format!("reading {}", crate::redact::escape_field(url)))?
+    while let Some(chunk) =
+        resp.chunk().await.with_context(|| format!("reading {}", crate::redact::shown_url(url)))?
     {
         if body.len() as u64 + chunk.len() as u64 > max_bytes {
             return Err(too_big());
@@ -294,6 +292,9 @@ impl PlexClient {
     /// Server paths are untrusted: absolute ones and `@evil.example/x` are refused.
     pub(super) fn url_for(&self, path: &str) -> Result<Url> {
         let base = Url::parse(&self.base).context("parsing server URL")?;
+        if base[url::Position::BeforePath..].contains('@') {
+            bail!("plex.server: write /, ? and # in the password as %2F, %3F and %23");
+        }
         // A "://" in the query is not an origin change.
         let path_only = path.split('?').next().unwrap_or(path);
         if path_only.starts_with("//") || path_only.contains("://") {
@@ -302,10 +303,7 @@ impl PlexClient {
         let joined = Url::parse(&format!("{}{}", self.base, path))
             .with_context(|| format!("building a URL from {path:?}"))?;
         if joined.origin() != base.origin() {
-            bail!(
-                "refusing a URL outside the Plex server: {}",
-                crate::redact::escape_field(joined.as_str())
-            );
+            bail!("refusing a URL outside the Plex server: {}", crate::redact::escape_field(path));
         }
         Ok(joined)
     }
@@ -314,7 +312,7 @@ impl PlexClient {
         let url = self.url_for(path)?;
         let bytes = self.send(url.as_str(), "application/xml", MAX_XML_BYTES).await?;
         quick_xml::de::from_reader::<_, MediaContainer>(&bytes[..])
-            .with_context(|| format!("parsing XML from {url}"))
+            .with_context(|| format!("parsing XML from {}", crate::redact::shown_url(url.as_str())))
     }
 
     pub(super) fn request(
@@ -343,7 +341,7 @@ impl PlexClient {
         loop {
             // Server-supplied paths: escaped so a newline cannot forge a log line.
             tracing::debug!(
-                url = %crate::redact::escape_field(url),
+                url = %crate::redact::shown_url(url),
                 attempt,
                 "plex GET"
             );
@@ -365,7 +363,7 @@ impl PlexClient {
             .request(reqwest::Method::GET, url, accept)
             .send()
             .await
-            .with_context(|| format!("GET {url}"))?;
+            .with_context(|| format!("GET {}", crate::redact::shown_url(url)))?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             bail!("Plex rejected the token (HTTP {status}); check token in the config");
@@ -374,7 +372,7 @@ impl PlexClient {
             if let Some(msg) = redirect_error(&resp) {
                 bail!(msg);
             }
-            let url = crate::redact::escape_field(url);
+            let url = crate::redact::shown_url(url);
             if status == reqwest::StatusCode::NOT_FOUND {
                 return Err(NotFound(url.to_string()).into());
             }
@@ -395,7 +393,7 @@ impl PlexClient {
         let mut redirects = 0;
         loop {
             tracing::debug!(
-                url = %crate::redact::escape_field(url.as_str()),
+                url = %crate::redact::shown_url(url.as_str()),
                 %method,
                 "plex write"
             );
@@ -894,6 +892,17 @@ mod tests {
 
         let (base, _, _) = testing::serve_full(|_| (200, "<MediaContainer/>".into())).await;
         assert!(PlexClient::new(&base, "faketoken-ping").ping().await);
+    }
+
+    #[tokio::test]
+    async fn errors_leave_out_the_login_in_the_server_address() {
+        let client = PlexClient::new("http://me:hunter2@127.0.0.1:1", "faketoken-login");
+        let error = format!("{:#}", client.identity().await.unwrap_err());
+        assert!(error.contains("127.0.0.1:1/identity") && !error.contains("hunter2"), "{error}");
+
+        let client = PlexClient::new("http://me:12#abc@127.0.0.1:1", "faketoken-login");
+        let error = format!("{:#}", client.identity().await.unwrap_err());
+        assert!(error.contains("%23") && !error.contains("abc"), "{error}");
     }
 
     async fn keyed_server(can_list: bool) -> (PlexClient, testing::Seen) {

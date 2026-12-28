@@ -42,7 +42,7 @@ pub struct Section {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
-    /// The `config` block; only a warning carries a symbol.
+    /// The `config` block.
     pub settings: Vec<Entry>,
     pub sections: Vec<Section>,
     pub warnings: u32,
@@ -50,7 +50,6 @@ pub struct Report {
 }
 
 impl Report {
-    /// The text form of `shmc config --check`; `title` is its first line.
     pub fn render(&self, title: &str) -> String {
         let mut out = String::new();
         out.push_str(title);
@@ -72,7 +71,6 @@ impl Report {
         out
     }
 
-    /// The closing line, for the config screen's footer.
     pub fn summary(&self) -> String {
         summary(self.failures, self.warnings)
     }
@@ -99,7 +97,7 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
     let mut b = Builder::default();
 
     b.setting(format!("path:   {}", config_path.display()));
-    b.setting(format!("plex.server: {}", crate::redact::redact_url(&cfg.plex.server)));
+    b.setting(format!("plex.server: {}", crate::redact::shown_server(&cfg.plex.server)));
     if let Some(warning) = plain_http_warning(&cfg.plex.server) {
         b.setting_warn(warning);
     }
@@ -123,7 +121,7 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
         )),
         None => b.setting(format!("theme.name: {}", cfg.theme.name)),
     }
-    // Both lists can carry the chosen theme's problems; say each once.
+    // Both lists can carry the chosen theme's problems.
     let mut problems = crate::ui::theme::appearance_from_config(&cfg.theme).1;
     for problem in themes.problems {
         if !problems.contains(&problem) {
@@ -230,7 +228,6 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
             )),
             Some(p) => {
                 b.ok(format!("cava found: {}", p.display()));
-                // Start it, so a bad source or missing permission shows up.
                 match cava::spawn(&cfg.cava).await {
                     Ok((handle, _frames)) => {
                         handle.shutdown().await;
@@ -269,7 +266,6 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
     b.finish()
 }
 
-/// Keeps the tallies in step with the entries.
 #[derive(Default)]
 struct Builder {
     settings: Vec<Entry>,
@@ -320,7 +316,6 @@ impl Builder {
     }
 }
 
-/// Never a warning: a missing Plex Pass feature is not a problem.
 fn features_line(f: Features) -> String {
     let yes = |on: bool| if on { "yes" } else { "no" };
     format!(
@@ -336,7 +331,6 @@ pub fn short_id(machine: &str) -> String {
     machine.chars().take(8).collect()
 }
 
-/// "all good" above warnings would read as "nothing to look at".
 fn summary(failures: u32, warnings: u32) -> String {
     if failures > 0 {
         format!("{failures} problem{} found", if failures == 1 { "" } else { "s" })
@@ -370,7 +364,6 @@ mod tests {
         assert_eq!(token_label("éééé"), "(set)");
     }
 
-    /// Pinned: this is what people paste into bug reports.
     #[test]
     fn report_renders_text_output() {
         let report = Report {
@@ -442,12 +435,10 @@ mod tests {
         assert_eq!(report.sections[0].entries.len(), 3);
     }
 
-    /// Config warnings only: the environment checks (cava starting, mpv) vary by machine.
     fn config_warnings(report: &Report) -> usize {
         report.settings.iter().filter(|e| e.severity == Severity::Warn).count()
     }
 
-    /// A theme file that does not load warns: the player starts on the default.
     #[test]
     fn bad_theme_file_warns() {
         let tmp = tempfile::tempdir().unwrap();
@@ -473,7 +464,6 @@ mod tests {
         assert_eq!(line(&report("nord")), "theme.name: nord (built in)");
         assert_eq!(line(&bad), "theme.name: bad (file)");
         assert_eq!(bad.failures, good.failures, "not a failure");
-        // the broken file is said once, also when it is the chosen theme
         let clean =
             rt.block_on(collect(&Config::default(), Path::new("/nonexistent/shmc.toml"), false));
         assert_eq!(config_warnings(&good), config_warnings(&clean) + 2, "one per problem");
@@ -483,7 +473,6 @@ mod tests {
         assert!(text.contains("bad: styles.current") && !text.contains("SECRET"), "{text}");
     }
 
-    /// A key shmc no longer reads is a warning naming its replacement.
     #[test]
     fn retired_key_warns_naming_its_replacement() {
         let tmp = tempfile::tempdir().unwrap();
@@ -502,7 +491,6 @@ mod tests {
         assert!(warnings("[plex]\nallow_writes = true\n").is_empty());
     }
 
-    /// A bad value is a warning naming the key; shmc starts with the default.
     #[test]
     fn bad_visualizer_or_column_value_warns() {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -547,7 +535,6 @@ mod tests {
         assert!(text.contains("ui.header") && !text.contains("SECRET"), "{text}");
     }
 
-    /// A bad `[keys]` table is a warning naming the key path; the defaults run.
     #[test]
     fn bad_keys_table_warns() {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -565,7 +552,6 @@ mod tests {
         );
     }
 
-    /// A warning naming the key, not the value; shmc uses the theme's own.
     #[test]
     fn bad_spacing_override_warns_naming_key() {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
