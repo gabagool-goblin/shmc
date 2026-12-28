@@ -368,13 +368,13 @@ fn to_stdout(write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>)
     }
 }
 
-/// mpv can log a non-UTF-8 file name.
+/// mpv logs file names and tags as they are: not always UTF-8, and with any control codes.
 fn log_tail(path: &std::path::Path, lines: usize) -> std::io::Result<Vec<String>> {
     let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
     let text = redact::redact_secrets(&text);
     let all: Vec<&str> = text.lines().collect();
     let start = all.len().saturating_sub(lines);
-    Ok(all[start..].iter().map(|l| (*l).to_string()).collect())
+    Ok(all[start..].iter().map(|l| redact::escape_field(l)).collect())
 }
 
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
@@ -896,18 +896,20 @@ mod tests {
     }
 
     #[test]
-    fn shmc_log_handles_invalid_utf8_and_redacts() {
+    fn shmc_log_handles_invalid_utf8_redacts_and_escapes() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("mpv.log");
         let mut bytes = b"opening \xff\xfe.flac\n".to_vec();
         bytes.extend_from_slice(b"GET http://plex/x?X-Plex-Token=SECRETTOKEN123\n");
+        bytes.extend_from_slice(b"[display-tags]  Title: a\x1b[31mb\n");
         std::fs::write(&path, bytes).expect("write");
 
         let tail = log_tail(&path, 10).expect("an odd byte must not hide the log");
-        assert_eq!(tail.len(), 2);
+        assert_eq!(tail.len(), 3);
         let all = tail.join("\n");
         assert!(!all.contains("SECRETTOKEN123"), "{all}");
         assert!(all.contains("opening"), "{all}");
+        assert!(!all.contains('\u{1b}'), "{all:?}");
     }
 
     #[test]
