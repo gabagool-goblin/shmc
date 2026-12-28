@@ -358,3 +358,18 @@ async fn a_range_started_during_a_failed_move_is_dropped() {
     app.handle_msg(moved_reply(Change::Failed("Plex returned HTTP 500".into())));
     assert!(app.visual.is_none());
 }
+
+#[tokio::test]
+async fn a_move_after_a_track_removed_meanwhile_is_still_sent_from_another_playlist() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 4);
+    keys(&mut app, "J");
+    app.handle_msg(Msg::PlaylistMoveDue { epoch: 1 });
+    keys(&mut app, "Jkd");
+    app.playlists.tracks_for = Some("p2".into());
+    app.playlists.tracks.items = vec![track(9)];
+    app.handle_msg(moved_reply(Change::Done));
+    edits(&mut plex);
+    app.handle_msg(removed(&["i2"], None));
+    assert_eq!(moves(edits(&mut plex)), [move_of("i0", Some("i1"))]);
+}

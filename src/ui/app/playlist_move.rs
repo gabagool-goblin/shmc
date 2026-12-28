@@ -112,21 +112,20 @@ impl App {
 
     /// Keeps a pending move clear of tracks removed before it is sent.
     pub(super) fn trim_pending_move(&mut self, id: &str, gone: &HashSet<&str>) {
-        let open = self.playlists.tracks_for.as_deref() == Some(id);
         let pending = &mut self.playlist_edit.moves.pending;
         let Some(p) = pending.as_mut().filter(|p| p.id == id) else { return };
-        let is_gone = |i: Option<&str>| i.is_some_and(|i| gone.contains(i));
-        p.before.retain(|t| !is_gone(t.playlist_item_id.as_deref()));
-        let rows = &self.playlists.tracks.items;
-        let at = rows.iter().position(|t| t.playlist_item_id.as_ref() == Some(&p.item));
-        match at.filter(|_| open) {
-            Some(at) => {
-                let above = at.checked_sub(1).map(|a| &rows[a]);
-                p.after = above.and_then(|t| t.playlist_item_id.clone());
-            }
-            None if is_gone(Some(&p.item)) || is_gone(p.after.as_deref()) => *pending = None,
-            None => {}
+        if gone.contains(p.item.as_str()) {
+            *pending = None;
+            return;
         }
+        if p.after.as_deref().is_some_and(|a| gone.contains(a)) {
+            // The other tracks keep their order, so the rows from before the move will do
+            let others = p.before.iter().filter_map(|t| t.playlist_item_id.as_deref());
+            let above =
+                others.filter(|i| *i != p.item).take_while(|i| Some(*i) != p.after.as_deref());
+            p.after = above.filter(|i| !gone.contains(i)).last().map(String::from);
+        }
+        p.before.retain(|t| !t.playlist_item_id.as_deref().is_some_and(|i| gone.contains(i)));
     }
 
     pub(super) fn move_due(&mut self, epoch: u64) {
