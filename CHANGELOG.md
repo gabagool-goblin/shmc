@@ -36,6 +36,7 @@ All notable changes to shmc are documented here. The format follows
 - Alt with a letter no longer runs that letter's action.
 - Text can be pasted into the `:` command line.
 - The Playlists tab says that `Enter` plays a playlist, not that it adds it.
+- A change to `ui.album_sort` reorders the open artist's albums at once.
 
 ## 0.5.0 — 2026-12-13
 

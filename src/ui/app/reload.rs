@@ -23,7 +23,6 @@ pub struct Startup {
     pub client_id: bool,
 }
 
-/// Sends a `Msg::ConfigRead` each time the file at `path` changes.
 pub fn watch(path: PathBuf, mut running: Config, startup: Startup, tx: UnboundedSender<Msg>) {
     crate::config::watch::watch(path, WATCH_EVERY, move |read| {
         let read = read.map_err(|e| format!("{e:#}")).map(|cfg| {
@@ -79,11 +78,12 @@ impl App {
 
         let auto_follow = self.ui.auto_follow;
         let grouped = self.ui.release_types;
+        let album_sort = self.ui.album_sort.clone();
         self.ui = UiSettings::new(&player_ui(&cfg));
         if self.ui.auto_follow != auto_follow {
             self.queue_follow = self.ui.auto_follow;
         }
-        if self.ui.release_types != grouped {
+        if self.ui.release_types != grouped || self.ui.album_sort != album_sort {
             if self.ui.release_types && self.browser.release_types.is_none() {
                 let _ = self.plex.tx.send(PlexCmd::LoadReleaseTypes);
             }
