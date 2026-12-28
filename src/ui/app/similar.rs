@@ -51,6 +51,7 @@ pub enum SimilarOutcome {
     NoSonic,
     NotAnalysed,
     NoneFound,
+    Failed(String),
 }
 
 struct Seed {
@@ -192,6 +193,10 @@ impl App {
             }
             SimilarOutcome::NoneFound => {
                 self.transient(format!("no similar {}", kind.plural()));
+            }
+            SimilarOutcome::Failed(e) => {
+                tracing::warn!("similar {}: {e}", kind.plural());
+                self.transient_err(format!("finding similar {}: {e}", kind.plural()));
             }
         }
     }

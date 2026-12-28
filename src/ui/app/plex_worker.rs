@@ -6,7 +6,7 @@ use super::release_types;
 use super::similar::{SimilarKind, SimilarOutcome};
 use crate::plex::playlist_edit::PlaylistEdit;
 use crate::plex::sonic::Features;
-use crate::plex::PlexClient;
+use crate::plex::{PlexClient, Track};
 use crate::ui::playlist_load::PlaylistRequest;
 use crate::ui::queue_seq::{QueueOutcome, QueueReplyGuard};
 use image::DynamicImage;
@@ -253,27 +253,11 @@ pub fn spawn_plex_worker(
                     }
                     PlexCmd::ResolveTrack { seq, key, confirm, action, rest_of_album } => {
                         let reply = QueueReplyGuard::new(tx, seq);
-                        match client.track(&key).await {
-                            Ok(t) => {
-                                let mut tracks = vec![t.clone()];
-                                if rest_of_album {
-                                    if let Some(album_key) = t.parent_rating_key.as_deref() {
-                                        if let Ok(mut album) = client.album_tracks(album_key).await
-                                        {
-                                            if let Some(pos) = album
-                                                .iter()
-                                                .position(|x| x.rating_key == t.rating_key)
-                                            {
-                                                tracks = album.split_off(pos);
-                                            }
-                                        }
-                                    }
-                                }
+                        match track_and_rest(&client, &key, rest_of_album).await {
+                            Ok(tracks) => {
                                 reply.send(QueueOutcome::Tracks { tracks, confirm, action });
                             }
-                            Err(e) => {
-                                reply.send(QueueOutcome::Failed(format!("resolving track: {e:#}")));
-                            }
+                            Err(e) => reply.send(QueueOutcome::Failed(format!("{e:#}"))),
                         }
                     }
                     PlexCmd::ResolveArtistTracks { seq, key, confirm, action } => {
@@ -413,6 +397,22 @@ pub(super) async fn cached_features(
     }
 }
 
+/// The track, with the tracks after it on its album when `rest_of_album`.
+async fn track_and_rest(
+    client: &PlexClient,
+    key: &str,
+    rest_of_album: bool,
+) -> anyhow::Result<Vec<Track>> {
+    let track = client.track(key).await.context("resolving track")?;
+    if let Some(album) = track.parent_rating_key.as_deref().filter(|_| rest_of_album) {
+        let mut album = client.album_tracks(album).await.context("resolving album")?;
+        if let Some(pos) = album.iter().position(|t| t.rating_key == track.rating_key) {
+            return Ok(album.split_off(pos));
+        }
+    }
+    Ok(vec![track])
+}
+
 async fn resolve_add_tracks(
     client: &PlexClient,
     section: &str,
@@ -446,10 +446,7 @@ async fn find_similar(
         return match client.similar_hits(key).await {
             Ok(rows) if !rows.is_empty() => SimilarOutcome::Hits(rows),
             Ok(_) => SimilarOutcome::NoneFound,
-            Err(e) => {
-                tracing::warn!("similar {kind:?}: {e:#}");
-                SimilarOutcome::NoneFound
-            }
+            Err(e) => SimilarOutcome::Failed(format!("{e:#}")),
         };
     }
     match client.similar(key, exclude.as_deref()).await {
@@ -458,10 +455,7 @@ async fn find_similar(
             Ok(false) => SimilarOutcome::NotAnalysed,
             _ => SimilarOutcome::NoneFound,
         },
-        Err(e) => {
-            tracing::warn!("similar tracks: {e:#}");
-            SimilarOutcome::NoneFound
-        }
+        Err(e) => SimilarOutcome::Failed(format!("{e:#}")),
     }
 }
 
@@ -660,5 +654,49 @@ mod tests {
         .unwrap();
         assert!(!cached);
         assert!(!other.exists());
+    }
+
+    async fn worker(
+        reply: impl Fn(&str) -> (u16, String) + Send + 'static,
+    ) -> (UnboundedSender<PlexCmd>, tokio::sync::mpsc::UnboundedReceiver<Msg>) {
+        let (base, _, _) = crate::plex::testing::serve_full(reply).await;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let client = PlexClient::new(&base, "faketoken-worker");
+        (spawn_plex_worker(client, "1".into(), tx, 0, [0, 0], None), rx)
+    }
+
+    #[tokio::test]
+    async fn a_track_whose_album_cannot_be_read_keeps_the_queue() {
+        let (cmds, mut msgs) = worker(|line| {
+            if line.contains("/children") {
+                return (500, String::new());
+            }
+            let track = "<Track ratingKey=\"7\" key=\"k\" parentRatingKey=\"70\"/>";
+            (200, format!("<MediaContainer>{track}</MediaContainer>"))
+        })
+        .await;
+        let _ = cmds.send(PlexCmd::ResolveTrack {
+            seq: 1,
+            key: "7".into(),
+            confirm: Confirm::Tracks,
+            action: QueueAction::Replace,
+            rest_of_album: true,
+        });
+        let Some(Msg::QueueReply { outcome, .. }) = msgs.recv().await else { panic!("no reply") };
+        let QueueOutcome::Failed(e) = outcome else { panic!("the queue would be replaced") };
+        assert!(e.contains("500"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_similar_request_is_not_an_empty_answer() {
+        for kind in [SimilarKind::Tracks, SimilarKind::Albums] {
+            let (cmds, mut msgs) = worker(|_| (500, String::new())).await;
+            let (key, label) = ("7".into(), "T".into());
+            let _ = cmds.send(PlexCmd::LoadSimilar { key, kind, exclude: None, label });
+            let Some(Msg::SimilarLoaded { outcome, .. }) = msgs.recv().await else {
+                panic!("no reply")
+            };
+            assert!(matches!(outcome, SimilarOutcome::Failed(_)), "{outcome:?}");
+        }
     }
 }
