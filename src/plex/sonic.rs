@@ -49,8 +49,8 @@ pub fn similar_hits_from(c: MediaContainer) -> Vec<(SearchHit, Option<u8>)> {
         .filter_map(|d| {
             let percent = d.distance.filter(|x| x.is_finite()).map(match_percent);
             let hit = match d.type_.as_deref() {
-                Some("album") => d.into_album_hit(),
-                Some("artist") => d.into_artist_hit(),
+                Some("album") => d.into_album_hit()?,
+                Some("artist") => d.into_artist_hit()?,
                 _ => return None,
             };
             Some((hit, percent))

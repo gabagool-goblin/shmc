@@ -84,14 +84,14 @@ impl PlexClient {
     /// `(filter id, tag)` for each value the server lists.
     async fn tag_list(&self, path: &str) -> Result<Vec<(String, String)>> {
         let c = self.get_xml(path).await?;
-        Ok(c.directories.into_iter().filter_map(|d| Some((d.key, d.title?))).collect())
+        Ok(c.directories.into_iter().filter_map(|d| Some((d.id()?, d.title?))).collect())
     }
 
     async fn album_keys(&self, path: &str) -> Result<Vec<String>> {
         self.get_all_paged(
             path,
             LIST_PAGE_SIZE,
-            |c| c.directories.into_iter().map(|d| d.rating_key.unwrap_or(d.key)).collect(),
+            |c| c.directories.into_iter().map(|d| d.id().unwrap_or_default()).collect(),
             |k: &String| k.clone(),
         )
         .await

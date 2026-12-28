@@ -41,8 +41,8 @@ pub struct WireDirectory {
     /// Absent on library sections, which use `key`.
     #[serde(rename = "@ratingKey", default)]
     pub rating_key: Option<String>,
-    #[serde(rename = "@key")]
-    pub key: String,
+    #[serde(rename = "@key", default)]
+    pub key: Option<String>,
     #[serde(rename = "@type", default)]
     pub type_: Option<String>,
     #[serde(rename = "@title", default)]
@@ -81,10 +81,14 @@ pub struct WireStations {
 }
 
 impl WireDirectory {
-    pub fn into_album_hit(self) -> SearchHit {
-        SearchHit {
+    pub fn id(&self) -> Option<String> {
+        self.rating_key.as_ref().or(self.key.as_ref()).filter(|id| !id.is_empty()).cloned()
+    }
+
+    pub fn into_album_hit(self) -> Option<SearchHit> {
+        Some(SearchHit {
             kind: HitKind::Album,
-            rating_key: self.rating_key.unwrap_or(self.key),
+            rating_key: self.id()?,
             title: self.title.unwrap_or_default(),
             artist: self.grandparent_title.or(self.parent_title).unwrap_or_default(),
             subtitle: self.year.map(|y| y.to_string()).unwrap_or_default(),
@@ -93,13 +97,13 @@ impl WireDirectory {
             artist_key: self.parent_rating_key,
             user_rating: None,
             section: self.library_section_id,
-        }
+        })
     }
 
-    pub fn into_artist_hit(self) -> SearchHit {
-        SearchHit {
+    pub fn into_artist_hit(self) -> Option<SearchHit> {
+        Some(SearchHit {
             kind: HitKind::Artist,
-            rating_key: self.rating_key.unwrap_or(self.key),
+            rating_key: self.id()?,
             title: String::new(),
             artist: self.title.unwrap_or_default(),
             subtitle: String::new(),
@@ -108,7 +112,7 @@ impl WireDirectory {
             artist_key: None,
             user_rating: None,
             section: self.library_section_id,
-        }
+        })
     }
 }
 
@@ -116,8 +120,6 @@ impl WireDirectory {
 pub struct WireTrack {
     #[serde(rename = "@ratingKey")]
     pub rating_key: String,
-    #[serde(rename = "@key")]
-    pub key: String,
     #[serde(rename = "@parentRatingKey", default)]
     pub parent_rating_key: Option<String>,
     #[serde(rename = "@grandparentRatingKey", default)]
@@ -236,10 +238,8 @@ pub struct WireMedia {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct WirePart {
-    #[serde(rename = "@id")]
-    pub id: String,
-    #[serde(rename = "@key")]
-    pub key: String,
+    #[serde(rename = "@key", default)]
+    pub key: Option<String>,
     #[serde(rename = "@duration", default, deserialize_with = "lenient")]
     pub duration: Option<u64>,
     #[serde(rename = "@container", default)]
@@ -405,25 +405,25 @@ pub struct SearchHit {
 // Wire to domain
 
 impl WireDirectory {
-    pub fn into_artist(self) -> Artist {
-        Artist {
-            rating_key: self.rating_key.unwrap_or(self.key),
+    pub fn into_artist(self) -> Option<Artist> {
+        Some(Artist {
+            rating_key: self.id()?,
             title: self.title.unwrap_or_default(),
             thumb: self.thumb,
             plays: self.global_view_count.or(self.view_count),
-        }
+        })
     }
 
-    pub fn into_album(self) -> Album {
-        Album {
-            rating_key: self.rating_key.unwrap_or(self.key),
+    pub fn into_album(self) -> Option<Album> {
+        Some(Album {
+            rating_key: self.id()?,
             title: self.title.unwrap_or_default(),
             artist: self.grandparent_title.or(self.parent_title).unwrap_or_default(),
             artist_key: self.parent_rating_key,
             year: self.year,
             thumb: self.thumb,
             plays: self.global_view_count.or(self.view_count),
-        }
+        })
     }
 }
 
@@ -489,7 +489,7 @@ impl WireTrack {
             parent_rating_key: self.parent_rating_key,
             grandparent_rating_key: self.grandparent_rating_key,
             thumb: self.thumb.or(self.parent_thumb).or(self.grandparent_thumb),
-            part_key: part.map(|p| p.key.clone()),
+            part_key: part.and_then(|p| p.key.clone()),
             container: part
                 .and_then(|p| p.container.clone())
                 .or_else(|| media.and_then(|m| m.container.clone())),
@@ -549,8 +549,8 @@ impl MediaContainer {
                 section: None,
             });
         }
-        hits.extend(albums.into_iter().map(WireDirectory::into_album_hit));
-        hits.extend(artists.into_iter().map(WireDirectory::into_artist_hit));
+        hits.extend(albums.into_iter().filter_map(WireDirectory::into_album_hit));
+        hits.extend(artists.into_iter().filter_map(WireDirectory::into_artist_hit));
         hits
     }
 }
@@ -606,5 +606,18 @@ mod tests {
         let token =
             parsed.query_pairs().find(|(k, _)| k == "X-Plex-Token").map(|(_, v)| v.into_owned());
         assert_eq!(token.as_deref(), Some("tok"), "{url}");
+    }
+
+    #[test]
+    fn a_row_without_a_key_does_not_fail_the_list() {
+        let xml = "<MediaContainer>\
+            <Hub type=\"tag\"><Directory title=\"rock\"/></Hub>\
+            <Hub type=\"album\"><Directory title=\"no id\"/><Directory ratingKey=\"5\" title=\"B\"/></Hub>\
+            <Hub type=\"track\"><Track ratingKey=\"6\"><Media><Part/></Media></Track></Hub>\
+            </MediaContainer>";
+        let c: MediaContainer = quick_xml::de::from_str(xml).unwrap();
+        assert_eq!(c.hubs[2].tracks[0].clone().into_track().part_key, None);
+        let hits: Vec<String> = c.into_search_hits().into_iter().map(|h| h.rating_key).collect();
+        assert_eq!(hits, ["6", "5"]);
     }
 }
