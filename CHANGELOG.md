@@ -47,6 +47,7 @@ All notable changes to shmc are documented here. The format follows
 - While a track is still loading, `<` goes back to the one before it, and the saved position is its start.
 - Changing or turning off loudness leveling takes full effect at the next track, without a pause before it.
 - Radio no longer sends Plex one request after another when a station only repeats itself.
+- shmc starts when the path of the home folder is long.
 
 ## 0.5.0 — 2026-12-13
 
