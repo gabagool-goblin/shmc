@@ -60,7 +60,7 @@ All notable changes to shmc are documented here. The format follows
 - The Playlists tab says when playlists are loading, could not be loaded or are empty.
 - Removing every track shown from a long playlist loads the ones after them.
 - Leaving the Playlists tab right after highlighting a playlist no longer leaves its preview empty.
-- A theme's `bg` for `progress_fill` and `progress_track` colours a solid progress bar.
+- A theme's `bg` for `progress_fill` and `progress_track` colours a solid progress bar when it sets no `fg`.
 - Long radio names use the free space above the queue before they are shortened.
 
 ## 0.5.1 — 2026-12-28

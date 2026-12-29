@@ -337,6 +337,13 @@ pub fn progress_fill() -> Style {
     styled(Element::ProgressFill, Style::default().fg(theme().accent))
 }
 
+/// The colour of a part drawn without a glyph: a theme's `bg` counts when it sets no `fg`.
+pub fn progress_solid(element: Element, style: Style) -> Color {
+    let sets_fg = look().styles.get(element).is_some_and(|patch| patch.fg.is_some());
+    let bg = style.bg.filter(|_| !sets_fg);
+    bg.or(style.fg).unwrap_or(Color::Reset)
+}
+
 /// A solid track defaults to the border colour, a glyph track to the dim one.
 pub fn progress_track(solid: bool) -> Style {
     let base =

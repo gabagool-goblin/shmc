@@ -305,6 +305,27 @@ async fn progress_caps_and_head_match_a_bar_coloured_by_bg() {
     }
 }
 
+#[tokio::test]
+async fn solid_progress_bar_keeps_a_themes_foreground_over_its_background() {
+    let mut app = new_app().await;
+    queue_app_with_art(&mut app, false);
+    app.stopped = false;
+    app.position = 100.0;
+    app.duration = 200.0;
+    let mut look = theme::Look::DEFAULT;
+    for (element, color) in
+        [(theme::Element::ProgressFill, "#ffff55"), (theme::Element::ProgressTrack, "#555555")]
+    {
+        let patch = format!("fg = \"{color}\"\nbg = \"#222222\"").parse::<toml::Table>().unwrap();
+        look.styles.set(element, theme::StylePatch::parse(&patch).0);
+    }
+    let _look = LookGuard::set(look);
+    let buf = buffer_of(&mut app, 80, 30);
+    let bgs: Vec<Color> = (4..60).map(|x| buf.cell((x, 28)).unwrap().bg).collect();
+    let (fill, track) = (Color::Rgb(0xff, 0xff, 0x55), Color::Rgb(0x55, 0x55, 0x55));
+    assert!(bgs.contains(&fill) && bgs.contains(&track), "{bgs:?}");
+}
+
 /// Caps take cells and colour from the bar; a head over a solid track has it as background.
 #[tokio::test]
 async fn progress_caps_and_head_take_theme_colours() {
