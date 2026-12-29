@@ -633,7 +633,7 @@ impl App {
         self.status.clear();
         self.status_error = false;
         self.status_epoch += 1;
-        self.status_line_free(ended);
+        self.status_line_free(ended, true);
     }
 
     fn clear_status(&mut self, epoch: u64) {
@@ -642,7 +642,7 @@ impl App {
         }
         self.status.clear();
         self.status_error = false;
-        self.status_line_free(epoch);
+        self.status_line_free(epoch, false);
     }
 
     fn set_volume(&mut self, v: f64) {

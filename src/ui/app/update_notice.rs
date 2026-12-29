@@ -1,28 +1,43 @@
 //! The newer-release message, shown once in full when the status line is free.
 
 use super::App;
+use std::time::{Duration, Instant};
 
 const SHOWN_SECS: u64 = 10;
+/// A key that repeats must not take the notice away before it can be read.
+const READ_AFTER: Duration = Duration::from_secs(2);
 
 pub(super) struct UpdateNotice {
     text: String,
     /// The status epoch while it is on screen.
     showing: Option<u64>,
+    first_shown: Option<Instant>,
 }
 
 impl App {
     pub(crate) fn update_available(&mut self, text: String) {
-        self.update_notice = Some(UpdateNotice { text, showing: None });
+        self.update_notice = Some(UpdateNotice { text, showing: None, first_shown: None });
         if self.status.is_empty() {
             self.show_update_notice();
         }
     }
 
     /// `ended` is the epoch of the message that left the line.
-    pub(super) fn status_line_free(&mut self, ended: u64) {
+    pub(super) fn status_line_free(&mut self, ended: u64, dismissed: bool) {
         match &self.update_notice {
-            Some(notice) if notice.showing == Some(ended) => self.update_notice = None,
-            Some(_) => self.show_update_notice(),
+            Some(notice)
+                if notice.showing == Some(ended)
+                    && !(dismissed
+                        && notice.first_shown.is_some_and(|at| at.elapsed() < READ_AFTER)) =>
+            {
+                self.update_notice = None;
+            }
+            Some(_) => {
+                if let Some(n) = self.update_notice.as_mut().filter(|n| n.showing != Some(ended)) {
+                    n.first_shown = None;
+                }
+                self.show_update_notice();
+            }
             None => {}
         }
     }
@@ -33,6 +48,7 @@ impl App {
         let epoch = self.status_epoch;
         if let Some(notice) = self.update_notice.as_mut() {
             notice.showing = Some(epoch);
+            notice.first_shown.get_or_insert_with(Instant::now);
         }
     }
 }
@@ -98,10 +114,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn time_behind_another_message_does_not_count_as_read() {
+        let mut app = app().await;
+        app.update_available(NOTICE.into());
+        app.transient("next".into());
+        app.update_notice.as_mut().unwrap().first_shown = Instant::now().checked_sub(READ_AFTER);
+        expire(&mut app);
+        app.dismiss_status();
+        assert_eq!(app.status, NOTICE);
+    }
+
+    #[tokio::test]
     async fn a_dismissed_notice_does_not_return() {
         let mut app = app().await;
         app.update_available(NOTICE.into());
         app.dismiss_status();
+        assert_eq!(app.status, NOTICE, "a held key dismissed it at once");
+        app.update_notice.as_mut().unwrap().first_shown = Instant::now().checked_sub(READ_AFTER);
+        app.dismiss_status();
+        assert_eq!(app.status, "");
         app.transient("next".into());
         expire(&mut app);
         assert_eq!(app.status, "");
