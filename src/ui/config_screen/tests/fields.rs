@@ -262,3 +262,24 @@ fn default_audio_source_is_not_replaced_by_its_placeholder() {
     screen.handle(key(KeyCode::Right)).unwrap();
     assert_eq!(&screen.cfg.cava.source, sources.get(1).unwrap_or(&sources[0]));
 }
+
+#[test]
+fn login_in_the_server_address_shows_only_in_its_field() {
+    const SERVER: &str = "https://me:hunter2@host:32400";
+    let _palette = theme::palette_test_lock();
+    let mut screen = ctx();
+    select(&mut screen, "plex.server");
+    let shown = |screen: &mut Screen| frame(screen, 200, 40).contains("hunter2");
+    screen.set(crate::inventory::find("plex.server").unwrap(), SERVER);
+    assert!(!screen.status.contains("hunter2"), "{}", screen.status);
+    assert!(!shown(&mut screen), "the list and the details");
+    press(&mut screen, 's');
+    assert!(screen.review.is_some() && !shown(&mut screen), "the review");
+    screen.handle(key(KeyCode::Esc)).unwrap();
+
+    enter(&mut screen);
+    assert_eq!(field_text(&screen), SERVER);
+    type_text(&mut screen, "/plex");
+    enter(&mut screen);
+    assert_eq!(screen.cfg.plex.server, format!("{SERVER}/plex"));
+}
