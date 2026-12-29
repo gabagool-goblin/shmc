@@ -154,7 +154,9 @@ impl ScrollStore {
             self.top_anchor = Some((id, off));
             off
         } else if self.anchor_holds(id, cursor, visible, scrolloff) {
-            self.offsets[id as usize].min(total.saturating_sub(visible))
+            let off = self.offsets[id as usize].min(total.saturating_sub(visible));
+            self.top_anchor = Some((id, off));
+            off
         } else if self.center_once == Some(id) {
             self.center_once = None;
             center_offset(cursor, visible, total)
@@ -360,5 +362,17 @@ mod tests {
             47,
             "clearing the queue drops the pinned offset too"
         );
+    }
+
+    #[test]
+    fn cursor_stays_in_view_after_the_pane_grows_and_shrinks() {
+        let mut s = ScrollStore::default();
+        s.pin_top(ScrollId::Queue);
+        assert_eq!(s.update(ScrollId::Queue, 75, 20, 100, 4), 75);
+        s.release_top(ScrollId::Queue);
+        for visible in [20, 40, 20] {
+            let off = s.update(ScrollId::Queue, 82, visible, 100, 4);
+            assert!((off..off + visible).contains(&82), "{visible} rows from {off}");
+        }
     }
 }
