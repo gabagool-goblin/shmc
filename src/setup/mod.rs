@@ -17,7 +17,7 @@ pub(crate) use keys::{backup_config, get_by_key, set_by_key};
 use prompt::{ask_server, confirm, prompt, prompt_secret};
 
 pub fn can_prompt() -> bool {
-    io::stdin().is_terminal()
+    io::stdin().is_terminal() && io::stdout().is_terminal()
 }
 
 pub fn hint(path: &Path) -> String {

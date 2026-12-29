@@ -4,6 +4,8 @@ use shmc::config::watch::Stamp;
 use shmc::lifecycle::{self, Outcome};
 use shmc::ui::{self, Msg};
 use shmc::{config, plex, setup};
+use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 mod cli;
@@ -20,17 +22,19 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let explicit = cli::config_arg(&args);
+    let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     let config_path = explicit.or_else(config::config_path);
 
     if args.iter().any(|a| matches!(a.as_str(), "--version" | "-V" | "-v")) {
-        println!("shmc {} ({})", env!("CARGO_PKG_VERSION"), env!("SHMC_GIT_SHA"));
-        return Ok(());
+        return commands::to_stdout(|out| {
+            writeln!(out, "shmc {} ({})", env!("CARGO_PKG_VERSION"), env!("SHMC_GIT_SHA"))
+        });
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        cli::print_help(config_path.as_deref());
-        return Ok(());
+        let help = cli::help(config_path.as_deref());
+        return commands::to_stdout(|out| out.write_all(help.as_bytes()));
     }
 
     if let Err(msg) = cli::validate(&args) {
@@ -64,7 +68,7 @@ fn run() -> Result<()> {
     };
 
     if let Some(mode) = cli::config_mode(&args) {
-        let mut cfg = read_config_or_default(&config_path)?;
+        let mut cfg = read_config(&config_path)?.unwrap_or_default();
         cfg.set_themes_dir(&config_path);
         match mode {
             ConfigMode::Check => {
@@ -108,6 +112,10 @@ fn run() -> Result<()> {
         println!();
         println!("configuration saved; run 'shmc' to start, or 'shmc config --check' to check it");
         return Ok(());
+    }
+
+    if !std::io::stdout().is_terminal() {
+        bail!("the player needs a terminal to draw in; its output goes somewhere else");
     }
 
     // Dropping an unfinished start kills a spawned mpv.
@@ -194,12 +202,10 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn read_config_or_default(path: &PathBuf) -> Result<config::Config> {
-    if path.exists() {
-        config::Config::read(path)
-    } else {
-        Ok(config::Config::default())
-    }
+/// `None` when there is no file; one that cannot be looked at is an error.
+fn read_config(path: &PathBuf) -> Result<Option<config::Config>> {
+    let exists = path.try_exists().with_context(|| format!("cannot read {}", path.display()))?;
+    exists.then(|| config::Config::read(path)).transpose()
 }
 
 fn load_or_setup(
@@ -210,8 +216,7 @@ fn load_or_setup(
     let wants_setup = cli::bare_command(args) == BareCommand::Setup;
     let stamp = config::watch::stamp(config_path);
 
-    let existing =
-        if config_path.exists() { Some(config::Config::read(config_path)?) } else { None };
+    let existing = read_config(config_path)?;
     let incomplete = existing.as_ref().is_none_or(|c| c.needs_setup());
 
     if wants_setup || incomplete {
