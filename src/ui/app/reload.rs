@@ -21,7 +21,7 @@ pub struct Reload {
 #[derive(Clone, Copy)]
 pub struct Startup {
     pub cava: bool,
-    pub client_id: bool,
+    pub writes: bool,
 }
 
 /// `read` is the file's stamp from just before `running` was read from it.
@@ -55,7 +55,7 @@ pub fn settle(running: &Config, mut cfg: Config, startup: Startup) -> Reload {
         wait(shown(&cfg), shown(running), "ui.visualizer_pct");
     }
     cfg.cava.enabled = startup.cava;
-    if !startup.client_id {
+    if !startup.writes {
         wait(cfg.plex.allow_writes, running.plex.allow_writes, "plex.allow_writes");
         cfg.plex.allow_writes = false;
     }
@@ -142,7 +142,7 @@ mod tests {
         running.ui.visualizer_pct = 0;
         let mut saved = running.clone();
         saved.ui.visualizer_pct = 30;
-        let reload = settle(&running, saved, Startup { cava: false, client_id: true });
+        let reload = settle(&running, saved, Startup { cava: false, writes: true });
         assert_eq!(reload.later, ["ui.visualizer_pct"]);
         assert_eq!(player_ui(&reload.cfg).visualizer_pct, 0);
     }
@@ -152,16 +152,16 @@ mod tests {
         let running = Config::default();
         let mut saved = running.clone();
         saved.album_art.max_size_px = [1200, 1200];
-        let reload = settle(&running, saved, Startup { cava: true, client_id: true });
+        let reload = settle(&running, saved, Startup { cava: true, writes: true });
         assert_eq!(reload.later, ["album_art.max_size_px"]);
     }
 
     #[test]
-    fn writes_without_a_client_id_wait_for_the_next_start() {
+    fn writes_that_were_off_wait_for_the_next_start() {
         let running = Config::default();
         let mut saved = running.clone();
         saved.plex.allow_writes = true;
-        let reload = settle(&running, saved, Startup { cava: true, client_id: false });
+        let reload = settle(&running, saved, Startup { cava: true, writes: false });
         assert_eq!(reload.later, ["plex.allow_writes"]);
         assert!(!reload.cfg.plex.allow_writes);
     }
