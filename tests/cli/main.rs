@@ -1,4 +1,5 @@
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -83,6 +84,16 @@ fn shmc(home: &Path, config: &str) -> Command {
         .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("TERM", "xterm-256color");
+    // A terminal another test is just opening would stay open for as long as this program runs.
+    // SAFETY: fcntl is allowed between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            for fd in 3..256 {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+            Ok(())
+        });
+    }
     cmd
 }
 
@@ -165,6 +176,7 @@ fn cache_works_without_a_directory_for_the_logs() {
     let out = shmc(home.path(), "").arg("cache").output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success() && stdout.contains("album art"), "{out:?}");
+    assert!(stdout.contains(&*home.path().to_string_lossy()), "no path: {stdout}");
 }
 
 #[test]
@@ -190,4 +202,47 @@ fn a_signal_at_the_token_prompt_restores_the_terminal() {
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
     assert_eq!(child.wait().unwrap().code(), Some(128 + libc::SIGTERM));
     assert!(!is_raw(&tty), "the shell would come back without echo");
+}
+
+#[test]
+fn output_into_a_closed_pipe_is_not_an_error() {
+    let home = tempfile::tempdir().unwrap();
+    for arg in ["--help", "--version", "cache"] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = shmc(home.path(), "").arg(arg).stdout(writer).output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{arg}: {out:?}");
+    }
+}
+
+#[test]
+fn a_file_name_that_is_not_text_is_accepted() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = tempfile::tempdir().unwrap();
+    for args in [&[&b"--config"[..], b"\xff.toml"][..], &[b"--config=\xff.toml"]] {
+        let out = shmc(home.path(), "")
+            .args(args.iter().map(|a| std::ffi::OsStr::from_bytes(a)))
+            .args(["config", "--list"])
+            .output()
+            .unwrap();
+        assert!(matches!(out.status.code(), Some(0 | 1)), "{out:?}");
+    }
+}
+
+#[test]
+fn a_config_that_cannot_be_reached_is_not_a_missing_one() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: always succeeds.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let locked = home.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let mut cmd = shmc(home.path(), "");
+    cmd.arg("--config").arg(locked.join("config.toml")).args(["config", "--list"]);
+    let out = cmd.output().unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
 }

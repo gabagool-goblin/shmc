@@ -1,6 +1,8 @@
 //! The command line. Unknown words are refused before any side effect.
 
 use shmc::config;
+use std::ffi::OsString;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 const COMMANDS: &[&str] = &["config", "setup", "cache", "log", "update"];
@@ -27,7 +29,8 @@ pub fn validate(args: &[String]) -> Result<(), String> {
                 continue;
             }
             "--config" => {
-                if i + 1 >= args.len() {
+                let file = args.get(i + 1).map_or("", String::as_str);
+                if file.is_empty() || OPTIONS.contains(&file) {
                     return Err(format!("shmc: '--config' needs a file name\n{HINT}"));
                 }
                 i += 2;
@@ -177,13 +180,14 @@ pub fn bare_command(args: &[String]) -> BareCommand {
 }
 
 /// `--config FILE` or `--config=FILE`; the last one wins.
-pub fn config_arg(args: &[String]) -> Option<PathBuf> {
-    let i = args.iter().rposition(|a| a == "--config" || a.starts_with("--config="))?;
-    let arg = &args[i];
-    if let Some(value) = arg.strip_prefix("--config=") {
-        return (!value.is_empty()).then(|| PathBuf::from(value));
-    }
-    args.get(i + 1).map(PathBuf::from)
+pub fn config_arg(args: &[OsString]) -> Option<PathBuf> {
+    let joined = |a: &OsString| a.as_bytes().strip_prefix(b"--config=").map(<[u8]>::to_vec);
+    let i = args.iter().rposition(|a| a == "--config" || joined(a).is_some())?;
+    let value = match joined(&args[i]) {
+        Some(value) => OsString::from_vec(value),
+        None => args.get(i + 1)?.clone(),
+    };
+    (!value.is_empty()).then(|| PathBuf::from(value))
 }
 
 /// `args` without `--config FILE`, so a config file named `setup` is not the command.
@@ -213,8 +217,8 @@ pub fn config_mode(args: &[String]) -> Option<ConfigMode> {
     })
 }
 
-pub fn print_help(config_path: Option<&Path>) {
-    println!(
+pub fn help(config_path: Option<&Path>) -> String {
+    format!(
         "shmc {} — terminal music player for Plex\n\
          \n\
          USAGE:\n\
@@ -231,10 +235,10 @@ pub fn print_help(config_path: Option<&Path>) {
          \x20 shmc --version       print version\n\
          \x20 shmc --config FILE   use a different config file\n\
          \n\
-         Config: {}",
+         Config: {}\n",
         env!("CARGO_PKG_VERSION"),
         config_path.map_or_else(|| config::NO_HOME.into(), |p| p.display().to_string())
-    );
+    )
 }
 
 #[cfg(test)]
@@ -320,6 +324,11 @@ mod tests {
         assert!(err.contains("needs a file name"), "{err}");
         let err = validate(&args(&["--config="])).unwrap_err();
         assert!(err.contains("needs a file name"), "{err}");
+        for bad in
+            [&["--config", ""][..], &["--config", "--list"], &["--config", "--check", "config"]]
+        {
+            assert!(validate(&args(bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
@@ -338,6 +347,7 @@ mod tests {
 
     #[test]
     fn config_path_accepts_both_spellings_last_wins() {
+        let args = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
         assert_eq!(config_arg(&args(&[])), None);
         assert_eq!(
             config_arg(&args(&["--config", "a.toml", "config"])),

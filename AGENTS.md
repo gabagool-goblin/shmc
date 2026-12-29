@@ -87,7 +87,7 @@
 | `src/ui/filter.rs`, `icons.rs` | The list filter; the glyph sets for `ui.icons` |
 | `src/ui/term.rs` | Terminal setup and the panic-safe restore |
 | `build.rs` | Stamps the commit into `--version` |
-| `tests/` | `mpv_ipc/`, `tabs_render/` (TestBackend), `plex_xml.rs` (on `fixtures/`), `cli.rs` (runs the binary), `install_sh.rs` (the installer with stand-in tools) |
+| `tests/` | `mpv_ipc/`, `tabs_render/` (TestBackend), `plex_xml.rs` (on `fixtures/`), `cli/` (runs the binary), `install_sh.rs` (the installer with stand-in tools) |
 
 ---
 

@@ -16,35 +16,36 @@ pub fn cache_command(rest: &[String]) -> Result<()> {
     let Some(root) = config::cache_dir() else {
         bail!(config::NO_HOME);
     };
-    println!("shmc cache");
-    println!("  path: {}", root.display());
+    let heading = format!("shmc cache\n  path: {}", root.display());
 
     if rest.iter().any(|a| a == "clear") {
         let freed = cache::clear_art().context("clearing the album art cache")?;
-        println!("  cleared album art, freed {}", cache::human_bytes(freed));
-        return Ok(());
+        let freed = cache::human_bytes(freed);
+        return to_stdout(|out| writeln!(out, "{heading}\n  cleared album art, freed {freed}"));
     }
 
     let art = cache::dir_stats(&root.join("art"));
     let total = cache::dir_stats(&root);
-    println!("  album art: {} files, {}", art.files, cache::human_bytes(art.bytes));
-    println!("  total:     {} files, {}", total.files, cache::human_bytes(total.bytes));
-    if let Some(logs) = config::usable_log_dir() {
-        let size = |name| std::fs::metadata(logs.join(name)).map_or(0, |m| m.len());
-        let (log, mpv_log) = (size("shmc.log"), size("mpv.log"));
-        println!("  logs:      {}", logs.display());
-        println!(
-            "             {} (shmc.log {} + mpv.log {})",
-            cache::human_bytes(log + mpv_log),
-            cache::human_bytes(log),
-            cache::human_bytes(mpv_log)
-        );
-    } else {
-        println!("  logs:      {NO_LOG_DIR}");
-    }
-    println!();
-    println!("  'shmc cache clear' empties it");
-    Ok(())
+    to_stdout(|out| {
+        writeln!(out, "{heading}")?;
+        writeln!(out, "  album art: {} files, {}", art.files, cache::human_bytes(art.bytes))?;
+        writeln!(out, "  total:     {} files, {}", total.files, cache::human_bytes(total.bytes))?;
+        if let Some(logs) = config::usable_log_dir() {
+            let size = |name| std::fs::metadata(logs.join(name)).map_or(0, |m| m.len());
+            let (log, mpv_log) = (size("shmc.log"), size("mpv.log"));
+            writeln!(out, "  logs:      {}", logs.display())?;
+            writeln!(
+                out,
+                "             {} (shmc.log {} + mpv.log {})",
+                cache::human_bytes(log + mpv_log),
+                cache::human_bytes(log),
+                cache::human_bytes(mpv_log)
+            )?;
+        } else {
+            writeln!(out, "  logs:      {NO_LOG_DIR}")?;
+        }
+        writeln!(out, "\n  'shmc cache clear' empties it")
+    })
 }
 
 pub fn log_command(rest: &[String]) -> Result<()> {
