@@ -248,15 +248,16 @@ fn draw_progress(f: &mut Frame, app: &App, inner: Rect) {
     // Background-coloured cells: `░` renders dotted in some fonts.
     let fill_style = theme::progress_fill();
     let track_style = theme::progress_track(symbols.progress_empty.is_none());
-    let solid = |s: Style| s.bg.or(s.fg).unwrap_or(ratatui::style::Color::Reset);
-    let solid_bg = |s: Style| Style::default().bg(solid(s));
+    let fill_solid = theme::progress_solid(theme::Element::ProgressFill, fill_style);
+    let track_solid = theme::progress_solid(theme::Element::ProgressTrack, track_style);
+    let solid = |n: usize, color| Span::styled(" ".repeat(n), Style::default().bg(color));
     // A cap or head beside a solid part is a glyph in that part's colour.
-    let edge = |part: Option<char>, s: Style| match part {
+    let edge = |part: Option<char>, s: Style, color| match part {
         Some(_) => s,
-        None => Style { fg: Some(solid(s)), bg: None, ..s },
+        None => Style { fg: Some(color), bg: None, ..s },
     };
-    let fill_edge = edge(symbols.progress_filled, fill_style);
-    let track_edge = edge(symbols.progress_empty, track_style);
+    let fill_edge = edge(symbols.progress_filled, fill_style, fill_solid);
+    let track_edge = edge(symbols.progress_empty, track_style, track_solid);
     let mut spans = Vec::with_capacity(5);
     if let Some(c) = cap_start {
         let style = if filled > 0 { fill_edge } else { track_edge };
@@ -267,34 +268,34 @@ fn draw_progress(f: &mut Frame, app: &App, inner: Rect) {
         && symbols.progress_head.is_none()
     {
         if filled > 0 {
-            spans.push(Span::styled(" ".repeat(filled), solid_bg(fill_style)));
+            spans.push(solid(filled, fill_solid));
         }
         if bar_w > filled {
-            spans.push(Span::styled(" ".repeat(bar_w - filled), solid_bg(track_style)));
+            spans.push(solid(bar_w - filled, track_solid));
         }
     } else {
         // Themed glyphs are foreground; a part without one stays solid.
-        let part = |glyph: Option<char>, n: usize, style: Style| match glyph {
+        let part = |glyph: Option<char>, n: usize, style: Style, color| match glyph {
             Some(c) => Span::styled(c.to_string().repeat(n), style),
-            None => Span::styled(" ".repeat(n), solid_bg(style)),
+            None => solid(n, color),
         };
         let body = match symbols.progress_head {
             Some(_) if filled > 0 => filled - 1,
             _ => filled,
         };
         if body > 0 {
-            spans.push(part(symbols.progress_filled, body, fill_style));
+            spans.push(part(symbols.progress_filled, body, fill_style, fill_solid));
         }
         if let (Some(head), true) = (symbols.progress_head, filled > 0) {
             // The head's background is the solid track's, so a triangle's empty half joins it.
             let style = match symbols.progress_empty {
-                None => fill_edge.bg(solid(track_style)),
+                None => fill_edge.bg(track_solid),
                 Some(_) => fill_edge,
             };
             spans.push(Span::styled(head.to_string(), style));
         }
         if bar_w > filled {
-            spans.push(part(symbols.progress_empty, bar_w - filled, track_style));
+            spans.push(part(symbols.progress_empty, bar_w - filled, track_style, track_solid));
         }
     }
     if let Some(c) = cap_end {

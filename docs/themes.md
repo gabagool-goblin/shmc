@@ -148,6 +148,8 @@ Styles accept:
 - `fg`, `bg`: A colour key or `#rrggbb` value.
 - `bold`, `italic`, `underline`, `reversed`, `dim`: `true` to enable or `false` to disable.
 
+A progress bar part without a character takes the style's `fg`, or its `bg` if the theme sets no `fg`.
+
 Only specified properties are changed. For example, `{ bold = false }` removes bold without changing the colours.
 
 ```toml
