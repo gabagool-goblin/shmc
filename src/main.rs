@@ -7,6 +7,7 @@ use shmc::{config, plex, setup};
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
+use std::time::Duration;
 
 mod cli;
 mod commands;
@@ -185,16 +186,14 @@ fn run() -> Result<()> {
     })();
 
     rt.block_on(started.mpv.shutdown());
-    if let Some(reporter) = started.reporter.take() {
-        rt.block_on(reporter.finish(std::time::Duration::from_secs(2)));
-    }
     if let Some(cava) = started.cava.take() {
-        cava.shutdown();
+        rt.block_on(cava.shutdown());
     }
-    // Let the controller reap cava before the runtime drops.
-    rt.block_on(async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    });
+    if let Some(reporter) = started.reporter.take() {
+        rt.block_on(reporter.finish(Duration::from_secs(2)));
+    }
+    // Dropping the runtime would wait for a stuck name lookup.
+    rt.shutdown_timeout(Duration::from_millis(500));
 
     let outcome = match (result, *signals.borrow()) {
         (Err(_), Some(n)) => Outcome::Signal(n),
