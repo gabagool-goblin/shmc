@@ -104,7 +104,10 @@ impl App {
             self.hold_art();
         }
 
-        self.allow_writes = cfg.plex.allow_writes;
+        if self.allow_writes != cfg.plex.allow_writes {
+            self.allow_writes = cfg.plex.allow_writes;
+            self.writes_changed();
+        }
         if !self.relevel(cfg.mpv.leveling(), cfg.mpv.preamp_db()) {
             later.push("mpv.loudness_leveling");
         }

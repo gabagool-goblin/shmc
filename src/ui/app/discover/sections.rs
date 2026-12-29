@@ -183,7 +183,11 @@ impl App {
     }
 
     pub(super) fn settle_focus(&mut self) {
-        if self.discover.pane.is_empty() {
+        let loading = match self.discover.followed {
+            Some(Row::Library(list)) => self.discover.library.loading(list),
+            _ => false,
+        };
+        if self.discover.pane.is_empty() && !loading {
             self.discover.focus = DiscoverCol::Sections;
         }
     }

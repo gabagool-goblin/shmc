@@ -68,10 +68,29 @@ pub enum Opened {
 pub enum DiscoverMsg {
     Loaded(DiscoverHubs),
     LoadFailed,
-    StationPreview { key: String, preview: Preview },
-    Opened { key: String, outcome: Opened },
-    Library { list: LibraryList, generation: u64, start: usize, outcome: LibraryOutcome },
-    BestOf { generation: u64, outcome: Result<(Vec<u32>, Vec<u32>), String> },
+    /// A highlighted station's preview delay is over.
+    StationDue {
+        key: String,
+        epoch: u64,
+    },
+    StationPreview {
+        key: String,
+        preview: Preview,
+    },
+    Opened {
+        key: String,
+        outcome: Opened,
+    },
+    Library {
+        list: LibraryList,
+        generation: u64,
+        start: usize,
+        outcome: LibraryOutcome,
+    },
+    BestOf {
+        generation: u64,
+        outcome: Result<(Vec<u32>, Vec<u32>), String>,
+    },
 }
 
 /// Each command replies once with a `Msg::Discover`, never `Msg::Error`.
@@ -107,6 +126,8 @@ pub struct DiscoverView {
     followed: Option<Row>,
     /// Each station's tracks, fetched once; every fetch makes a play queue.
     previews: HashMap<String, Preview>,
+    /// Counts the stations highlighted, so only the last one's delay counts.
+    station_epoch: u64,
     /// Stations played since their preview was fetched.
     played: HashSet<String>,
 }
@@ -170,6 +191,7 @@ impl App {
                 self.discover.load = DiscoverLoad::Failed;
                 self.transient_err("could not load Discover".into());
             }
+            DiscoverMsg::StationDue { key, epoch } => self.station_due(&key, epoch),
             DiscoverMsg::StationPreview { key, preview } => self.station_preview(key, preview),
             DiscoverMsg::Opened { key, outcome } => self.discover_opened(key, outcome),
             DiscoverMsg::Library { list, generation, start, outcome } => {
@@ -181,7 +203,8 @@ impl App {
 
     pub(super) fn discover_list(&self) -> ListRef {
         match (self.discover.focus, &self.discover.pane) {
-            (DiscoverCol::Right, Pane::Tracks(_)) => ListRef::DTracks,
+            // Empty while a list loads.
+            (DiscoverCol::Right, Pane::Tracks(_) | Pane::Empty) => ListRef::DTracks,
             (DiscoverCol::Right, Pane::Items(_)) => ListRef::DItems,
             _ => ListRef::DSections,
         }
@@ -191,6 +214,7 @@ impl App {
         if matches!(self.discover.load, DiscoverLoad::NotLoaded | DiscoverLoad::Failed) {
             self.request_discover();
         }
+        self.renew_followed();
     }
 
     /// Cached station previews stay.

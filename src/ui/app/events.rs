@@ -25,6 +25,7 @@ impl App {
         let Some(msg) = self.hold_list(msg) else { return };
         match msg {
             Msg::Key(ev) => {
+                self.retry_page();
                 self.handle_key(ev);
                 self.release_lists();
             }

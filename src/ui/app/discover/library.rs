@@ -1,13 +1,15 @@
-use super::{DiscoverCmd, ItemsPane, Pane, Row, TracksPane, TracksSource};
+use super::{DiscoverCmd, DiscoverCol, ItemsPane, Pane, Row, TracksPane, TracksSource};
 use crate::plex::discover::{LibraryList, ShelfItems, TopRows, TrackPage};
 use crate::plex::{Album, Artist, PlexClient, Track};
-use crate::ui::app::{App, Msg, PlexCmd};
+use crate::ui::app::{App, ListRef, Msg, PlexCmd};
 use crate::ui::period::Period;
 use crate::ui::when::now_unix;
 use std::collections::HashSet;
 use tokio::sync::mpsc::UnboundedSender;
 
 const PREFETCH: usize = 20;
+/// Seconds until a list is read again on the next visit.
+const STALE: i64 = 5 * 60;
 
 #[derive(Debug)]
 pub enum LibraryOutcome {
@@ -41,6 +43,11 @@ struct ListData {
     generation: u64,
     loaded: bool,
     fetch: Fetch,
+    asked_at: i64,
+    /// A key was pressed since a further page failed, which asks for it again.
+    retry: bool,
+    /// Read again from the start; the rows stay until the reply.
+    renewing: bool,
     span: Option<(i64, i64)>,
     tracks: Vec<Track>,
     albums: Vec<Album>,
@@ -62,6 +69,10 @@ impl ListData {
     fn reset(&mut self) {
         *self = Self { generation: self.generation + 1, ..Default::default() };
     }
+
+    fn stale(&self, now: i64) -> bool {
+        self.loaded && self.fetch != Fetch::Loading && now - self.asked_at > STALE
+    }
 }
 
 impl Library {
@@ -71,6 +82,16 @@ impl Library {
 
     pub fn reset_list(&mut self, list: LibraryList) {
         self.lists[list.index()].reset();
+    }
+
+    /// Lets tests age a list.
+    #[doc(hidden)]
+    pub fn age(&mut self, list: LibraryList, secs: i64) {
+        self.lists[list.index()].asked_at -= secs;
+    }
+
+    pub fn loading(&self, list: LibraryList) -> bool {
+        self.lists[list.index()].fetch == Fetch::Loading
     }
 
     pub fn message(&self, list: LibraryList) -> String {
@@ -110,6 +131,7 @@ impl App {
             data.fetch = Fetch::Idle;
         }
         self.renew_top(list, now);
+        self.renew_stale(list, now);
         let data = &self.discover.library.lists[list.index()];
         if !data.loaded && data.fetch == Fetch::Idle {
             self.request_library(list, 0, now);
@@ -126,10 +148,39 @@ impl App {
             return;
         }
         self.discover.library.reset_list(list);
-        self.drop_visual(crate::ui::app::ListRef::DTracks);
+        self.drop_visual(ListRef::DTracks);
         self.request_library(list, 0, now);
         self.show_library(list);
         self.settle_focus();
+    }
+
+    fn renew_stale(&mut self, list: LibraryList, now: i64) {
+        let data = &mut self.discover.library.lists[list.index()];
+        if data.stale(now) {
+            data.generation += 1;
+            data.renewing = true;
+            self.request_library(list, 0, now);
+        }
+    }
+
+    /// On opening the tab; a list being browsed, or behind an opened album, stays.
+    pub(super) fn renew_followed(&mut self) {
+        if self.discover.pending.is_some() || !self.discover.back.is_empty() {
+            return;
+        }
+        if let (Some(Row::Library(list)), DiscoverCol::Sections) =
+            (self.discover.followed, self.discover.focus)
+        {
+            let now = now_unix();
+            self.renew_top(list, now);
+            self.renew_stale(list, now);
+        }
+    }
+
+    pub(in crate::ui::app) fn retry_page(&mut self) {
+        if let Some(Row::Library(list)) = self.discover.followed {
+            self.discover.library.lists[list.index()].retry = true;
+        }
     }
 
     fn request_library(&mut self, list: LibraryList, start: usize, now: i64) {
@@ -145,6 +196,7 @@ impl App {
             }
         };
         if start == 0 {
+            data.asked_at = now;
             data.span = span;
         }
         data.fetch = Fetch::Loading;
@@ -208,10 +260,12 @@ impl App {
         }
         let Some(cursor) = pane.state.selected() else { return };
         let data = &self.discover.library.lists[list.index()];
-        if data.fetch != Fetch::Idle
-            || data.fetched >= data.total
-            || cursor + PREFETCH < pane.tracks.len()
-        {
+        let idle = match data.fetch {
+            Fetch::Idle => true,
+            Fetch::Loading => false,
+            Fetch::Failed(_) => data.retry,
+        };
+        if !idle || data.fetched >= data.total || cursor + PREFETCH < pane.tracks.len() {
             return;
         }
         let start = data.fetched;
@@ -226,19 +280,30 @@ impl App {
         outcome: LibraryOutcome,
     ) {
         let data = &mut self.discover.library.lists[list.index()];
-        let expected = if list.paged() { data.fetched } else { 0 };
+        let expected = if list.paged() && !data.renewing { data.fetched } else { 0 };
         if generation != data.generation || start != expected || data.fetch != Fetch::Loading {
             return;
         }
         data.fetch = Fetch::Idle;
+        let renewed = std::mem::take(&mut data.renewing);
+        if renewed {
+            if let LibraryOutcome::Failed(msg) = outcome {
+                // The next visit asks again.
+                data.asked_at = 0;
+                return self.transient_err(msg);
+            }
+            let (generation, asked_at, span) = (data.generation, data.asked_at, data.span);
+            *data = ListData { generation, asked_at, span, ..Default::default() };
+        }
         let mut kept = Vec::new();
         match outcome {
             LibraryOutcome::Failed(msg) => {
                 data.fetch = Fetch::Failed(msg.clone());
+                data.retry = false;
                 if start > 0 {
                     self.transient_err(msg);
                 }
-                return;
+                return self.settle_focus();
             }
             LibraryOutcome::Albums(albums) => data.albums = albums,
             LibraryOutcome::Artists(artists) => data.artists = artists,
@@ -264,12 +329,19 @@ impl App {
             return;
         }
         match &mut self.discover.pane {
-            Pane::Tracks(pane) if pane.source == TracksSource::Library(list) => {
+            // An album opened from the old rows stays open.
+            _ if renewed && !self.discover.back.is_empty() => {}
+            Pane::Tracks(pane) if pane.source == TracksSource::Library(list) && !renewed => {
                 pane.tracks.extend(kept);
                 pane.total = total;
             }
-            _ => {
+            old => {
+                let at = old.selected_key();
                 self.show_library(list);
+                if renewed {
+                    self.drop_visual(ListRef::DTracks);
+                    self.discover.pane.select_key(at.as_deref());
+                }
                 self.settle_focus();
             }
         }

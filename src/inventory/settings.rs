@@ -491,7 +491,7 @@ pub const ALL: &[Setting] = &[
     Setting {
         key: "ui.preview_debounce_ms",
         label: "Preview delay",
-        help: "Wait before loading a playlist preview, in ms.",
+        help: "Wait before loading a playlist or station preview, in ms.",
         kind: Kind::Int {
             min: Some(0),
             max: None,

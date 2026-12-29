@@ -34,6 +34,8 @@ impl App {
 
     pub(super) fn follow_station(&mut self, i: usize) {
         self.discover.pane = Pane::Empty;
+        self.discover.station_epoch += 1;
+        let epoch = self.discover.station_epoch;
         let Some(station) = self.discover.stations.get(i).cloned() else { return };
         if !self.allow_writes {
             return;
@@ -43,13 +45,40 @@ impl App {
             self.discover.previews.remove(&station.key);
         }
         if !self.discover.previews.contains_key(&station.key) {
-            self.discover.previews.insert(station.key.clone(), Preview::Loading);
-            let _ = self.plex.tx.send(PlexCmd::Discover(DiscoverCmd::PreviewStation {
-                key: station.key,
-                title: station.title,
-            }));
+            let delay = self.ui.preview_debounce_ms;
+            if delay == 0 {
+                self.request_station(station);
+            } else {
+                let tx = self.msg_tx.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                    let due = DiscoverMsg::StationDue { key: station.key, epoch };
+                    let _ = tx.send(Msg::Discover(due));
+                });
+            }
         }
         self.show_preview();
+    }
+
+    /// Each preview makes a play queue, which ends the one Plex is still filling.
+    pub(super) fn station_due(&mut self, key: &str, epoch: u64) {
+        let Some(Row::Station(i)) = self.discover.followed else { return };
+        let Some(station) = self.discover.stations.get(i).filter(|s| s.key == key) else { return };
+        let due = epoch == self.discover.station_epoch;
+        if due && self.allow_writes && !self.discover.previews.contains_key(key) {
+            self.request_station(station.clone());
+        }
+    }
+
+    fn request_station(&mut self, Station { key, title }: Station) {
+        self.discover.previews.insert(key.clone(), Preview::Loading);
+        let _ = self.plex.tx.send(PlexCmd::Discover(DiscoverCmd::PreviewStation { key, title }));
+    }
+
+    pub(in crate::ui::app) fn writes_changed(&mut self) {
+        if matches!(self.discover.followed, Some(Row::Station(_))) {
+            self.discover.followed = None;
+        }
     }
 
     pub(in crate::ui::app) fn station_preview(&mut self, key: String, preview: Preview) {
@@ -99,7 +128,10 @@ impl App {
                 self.discover.played.insert(station.key);
                 self.play_radio(tracks, station.title, queue);
             }
-            Some(Preview::Failed(msg)) => self.transient(msg.clone()),
+            Some(Preview::Failed(_)) | None => {
+                self.transient(format!("loading {}…", station.title));
+                self.request_station(station);
+            }
             _ => self.transient(format!("still loading {}…", station.title)),
         }
     }
