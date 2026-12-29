@@ -231,6 +231,9 @@ impl Screen {
                 let now = self.conflicts(&outside);
                 if answer == 'o' && !self.path.exists() {
                     self.write(0, Conflicts::None);
+                } else if !self.path.exists() {
+                    self.status = "config.toml is gone, so nothing was taken from it".into();
+                    self.status_error = true;
                 } else if now.is_empty() {
                     self.status = "config.toml changed again, so nothing was saved".into();
                     self.status_error = true;
