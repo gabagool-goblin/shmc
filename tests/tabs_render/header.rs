@@ -313,3 +313,45 @@ async fn the_line_above_the_progress_bar_is_whole_after_a_wide_title() {
         }
     }
 }
+
+#[tokio::test]
+async fn volume_number_is_whole_or_absent_at_any_width() {
+    for w in (24..=70).step_by(2) {
+        for display in ["both", "percent"] {
+            let text = flatten(&header_with(display, "icons", w).await);
+            let row = text.lines().nth(1).unwrap();
+            assert!(row.contains("40%"), "{display} {w}: {row}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn mode_flags_stay_whole_beside_the_sleep_timer() {
+    let s = shmc::ui::icons::status(true);
+    let flags = [s.repeat, s.random, s.single, s.consume].join(" ");
+    let mut app = new_app().await;
+    run_cmd(&mut app, "sleep 15");
+    for (w, sleep) in [(140, "sleep 15m "), (70, "15m "), (52, "")] {
+        let text = render(&mut app, w, 30);
+        let row = text.lines().nth(2).unwrap();
+        assert!(row.contains(&format!("{sleep}{flags}")), "{w}: {row}");
+    }
+}
+
+#[tokio::test]
+async fn the_open_tab_is_named_at_any_width() {
+    for w in [20u16, 30, 40, 50] {
+        for compact in [false, true] {
+            let mut app = new_app().await;
+            app.ui.header_compact = compact;
+            for (tab, name) in
+                [(Tab::Queue, "Queue"), (Tab::Playlists, "Playlists"), (Tab::Help, "Help")]
+            {
+                app.tab = tab;
+                let text = render(&mut app, w, 30);
+                let row = text.lines().nth(if compact { 1 } else { 5 }).unwrap();
+                assert!(row.contains(name), "{w} compact {compact}: {row}");
+            }
+        }
+    }
+}
