@@ -2,6 +2,7 @@
 
 use super::ui_settings::{player_ui, UiSettings};
 use super::{App, Msg, PlexCmd};
+use crate::config::watch::Stamp;
 use crate::config::Config;
 use crate::ui::keymap::Keymap;
 use std::path::PathBuf;
@@ -23,8 +24,15 @@ pub struct Startup {
     pub client_id: bool,
 }
 
-pub fn watch(path: PathBuf, mut running: Config, startup: Startup, tx: UnboundedSender<Msg>) {
-    crate::config::watch::watch(path, WATCH_EVERY, move |read| {
+/// `read` is the file's stamp from just before `running` was read from it.
+pub fn watch(
+    path: PathBuf,
+    read: Option<Stamp>,
+    mut running: Config,
+    startup: Startup,
+    tx: UnboundedSender<Msg>,
+) {
+    crate::config::watch::watch(path, read, WATCH_EVERY, move |read| {
         let read = read.map_err(|e| format!("{e:#}")).map(|cfg| {
             let reload = settle(&running, cfg.clone(), startup);
             running = cfg;

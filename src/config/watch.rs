@@ -7,24 +7,27 @@ use std::time::{Duration, SystemTime};
 
 /// An atomic save gives the file a new inode.
 #[derive(Clone, PartialEq)]
-struct Stamp {
+pub struct Stamp {
     len: u64,
     modified: Option<SystemTime>,
     inode: u64,
 }
 
-fn stamp(path: &Path) -> Option<Stamp> {
+/// `None` when there is no such file.
+pub fn stamp(path: &Path) -> Option<Stamp> {
     let meta = std::fs::metadata(path).ok()?;
     Some(Stamp { len: meta.len(), modified: meta.modified().ok(), inode: meta.ino() })
 }
 
 /// Calls `changed` with the file once a change has held for one poll, until it returns false.
+/// `read` is the file's stamp from just before it was read.
 pub fn watch(
     path: PathBuf,
+    read: Option<Stamp>,
     every: Duration,
     mut changed: impl FnMut(anyhow::Result<Config>) -> bool + Send + 'static,
 ) {
-    let mut watcher = Watcher::new(path);
+    let mut watcher = Watcher::new(path, read);
     std::thread::spawn(move || loop {
         std::thread::sleep(every);
         if let Some(read) = watcher.poll() {
@@ -42,8 +45,7 @@ struct Watcher {
 }
 
 impl Watcher {
-    fn new(path: PathBuf) -> Self {
-        let read = stamp(&path);
+    fn new(path: PathBuf, read: Option<Stamp>) -> Self {
         Self { path, seen: read.clone(), read }
     }
 
@@ -75,7 +77,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[ui]\nscrolloff = 3\n").unwrap();
-        let mut w = Watcher::new(path.clone());
+        let mut w = Watcher::new(path.clone(), stamp(&path));
         assert_eq!(scrolloff(&mut w), None, "untouched");
         assert_eq!(scrolloff(&mut w), None, "untouched");
 
@@ -91,11 +93,22 @@ mod tests {
     }
 
     #[test]
+    fn a_change_made_before_the_watch_starts_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[ui]\nscrolloff = 3\n").unwrap();
+        let read = stamp(&path);
+        std::fs::write(&path, "[ui]\nscrolloff = 12\n").unwrap();
+        let mut w = Watcher::new(path, read);
+        assert_eq!([scrolloff(&mut w), scrolloff(&mut w)], [None, Some(Ok(12))]);
+    }
+
+    #[test]
     fn a_file_still_being_written_is_not_read() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[ui]\nscrolloff = 3\n").unwrap();
-        let mut w = Watcher::new(path.clone());
+        let mut w = Watcher::new(path.clone(), stamp(&path));
         std::fs::write(&path, "[ui]\n").unwrap();
         assert_eq!(scrolloff(&mut w), None);
         std::fs::write(&path, "[ui]\nscrolloff = 9\n").unwrap();
