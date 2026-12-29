@@ -182,7 +182,7 @@ impl Screen {
     }
 
     fn reload_from_file(&mut self) {
-        let theme_before = toml::to_string(&self.cfg.theme).ok();
+        let look = self.look();
         if let Some(mut cfg) =
             std::fs::read_to_string(&self.path).ok().and_then(|text| Config::parse(&text).ok())
         {
@@ -190,9 +190,14 @@ impl Screen {
             self.cfg = cfg;
         }
         self.saved = self.cfg.clone();
-        if toml::to_string(&self.cfg.theme).ok() != theme_before {
+        if self.look() != look {
             self.apply_theme();
         }
+    }
+
+    /// What `apply_theme` draws from.
+    fn look(&self) -> (Option<String>, bool) {
+        (toml::to_string(&self.cfg.theme).ok(), self.cfg.ui.ascii_icons())
     }
 
     pub(super) fn handle_conflict_ask(&mut self, key: KeyEvent) {
@@ -242,18 +247,20 @@ impl Screen {
             self.status = format!("{key} has no default to restore");
             return;
         }
+        let look = self.look();
         if self.cfg.restore_one(key).is_none() {
             self.status = format!("{key} already matches the default");
             return;
         }
-        if self.tab == Tab::Theme {
+        let cleared = if key == "theme.name" { self.clear_overrides() } else { String::new() };
+        if self.look() != look {
             self.apply_theme();
         }
         // Overrides any palette problem `apply_theme` put in the status.
         self.status = if self.tab == Tab::Theme && key != "theme.name" {
             format!("removed the {key} override; press s to save")
         } else {
-            format!("restored {key}; press s to save")
+            format!("restored {key}{cleared}; press s to save")
         };
     }
 
@@ -277,6 +284,7 @@ impl Screen {
         if key.code != KeyCode::Char('y') {
             return;
         }
+        let look = self.look();
         let mut done = 0;
         for k in self.restorable_keys() {
             if self.cfg.restore_one(k).is_some() {
@@ -286,6 +294,8 @@ impl Screen {
         if self.tab == Tab::Theme {
             // The loop skipped overrides equal to the theme's; they must not stay pinned.
             self.cfg.theme.clear_overrides();
+        }
+        if self.look() != look {
             self.apply_theme();
         }
         if self.status.is_empty() {

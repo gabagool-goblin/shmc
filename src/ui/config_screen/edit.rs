@@ -462,6 +462,17 @@ impl Screen {
         self.apply(setting, value)
     }
 
+    /// Overrides made on one theme do not follow another. Returns the note for the status.
+    pub(super) fn clear_overrides(&mut self) -> String {
+        let n = self.cfg.theme.override_count();
+        self.cfg.theme.clear_overrides();
+        match n {
+            0 => String::new(),
+            1 => "; 1 override cleared".into(),
+            n => format!("; {n} overrides cleared"),
+        }
+    }
+
     /// A library id only means something on the server it came from. Returns the note
     /// for the status.
     fn follow_server(&mut self, old: &str) -> String {
@@ -487,13 +498,10 @@ impl Screen {
         let old_server = self.cfg.plex.server.clone();
         match crate::setup::set_by_key(&mut self.cfg, setting.key, value) {
             Ok(()) => {
-                // Overrides made on the old theme do not follow a new one.
-                let mut cleared = 0;
-                if setting.key == "theme.name" && self.cfg.theme.name != old_name {
-                    cleared = self.cfg.theme.override_count();
-                    self.cfg.theme.clear_overrides();
-                }
                 let mut dropped = String::new();
+                if setting.key == "theme.name" && self.cfg.theme.name != old_name {
+                    dropped = self.clear_overrides();
+                }
                 if setting.key == "plex.server" {
                     dropped = self.follow_server(&old_server);
                 }
@@ -502,10 +510,6 @@ impl Screen {
                 let values = self.values();
                 if let Some(reason) = self.unused_because(setting, &values) {
                     self.status.push_str(&format!("; {reason}"));
-                }
-                if cleared > 0 {
-                    let s = if cleared == 1 { "" } else { "s" };
-                    self.status.push_str(&format!("; {cleared} override{s} cleared"));
                 }
                 self.status.push_str(&dropped);
                 self.status_error = false;

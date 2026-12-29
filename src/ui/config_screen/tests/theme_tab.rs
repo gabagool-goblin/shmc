@@ -585,3 +585,48 @@ fn meter_visualizer_rows_store_preset_name() {
     assert_eq!(initial, "<>");
     reset_palette(&mut screen);
 }
+
+#[test]
+fn resetting_the_theme_clears_its_overrides() {
+    let _palette = theme::palette_test_lock();
+    let (_dir, _path, mut screen) = screen_with_overrides();
+    pick_theme(&mut screen, "nord");
+    enter(&mut screen);
+    screen.set(crate::inventory::find("theme.accent").unwrap(), "#abcdef");
+    press(&mut screen, 'r');
+    assert_eq!(screen.cfg.theme.name, "default");
+    assert_eq!(screen.cfg.theme.accent, None);
+    assert_eq!(theme::theme().accent, themes::preset("default").unwrap().theme.accent);
+    reset_palette(&mut screen);
+}
+
+#[test]
+fn icons_follow_a_reset_and_a_reload() {
+    let _palette = theme::palette_test_lock();
+    let ascii = |screen: &mut Screen| {
+        screen.set(crate::inventory::find("ui.icons").unwrap(), "ascii");
+        theme::ellipsize("a long label", 5)
+    };
+    let (_dir, path, mut screen) = screen_with_an_edit();
+    // A symbol of its own, which the ascii set replaces.
+    screen.set(crate::inventory::find("theme.ellipsis").unwrap(), "»");
+    let nerd = theme::ellipsize("a long label", 5);
+
+    assert_ne!(ascii(&mut screen), nerd);
+    select(&mut screen, "ui.icons");
+    press(&mut screen, 'r');
+    assert_eq!(theme::ellipsize("a long label", 5), nerd, "r");
+
+    assert_ne!(ascii(&mut screen), nerd);
+    press(&mut screen, 'R');
+    press(&mut screen, 'y');
+    assert_eq!(theme::ellipsize("a long label", 5), nerd, "R");
+
+    append(&path, "[ui]\nicons = \"ascii\"\n");
+    screen.set(crate::inventory::find("ui.scrolloff").unwrap(), "9");
+    assert!(screen.save(), "{}", screen.status);
+    assert_ne!(theme::ellipsize("a long label", 5), nerd, "a change made in the file");
+    reset_palette(&mut screen);
+    screen.cfg.ui = Default::default();
+    screen.apply_theme();
+}
