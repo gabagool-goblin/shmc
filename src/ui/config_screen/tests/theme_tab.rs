@@ -345,7 +345,7 @@ fn move_picker(screen: &mut Screen, name: &str) {
     }
 }
 
-fn reset_palette(screen: &mut Screen) {
+pub(super) fn reset_palette(screen: &mut Screen) {
     screen.cfg.theme = crate::config::ThemeConfig::default();
     screen.apply_theme();
 }

@@ -93,16 +93,30 @@ impl Screen {
         let outside = Config::outside_changes(&self.path, &self.saved).unwrap_or_default();
         let conflicts = self.conflicts(&outside);
         if !conflicts.is_empty() {
-            self.quit_ask = None;
-            self.status = format!(
-                "also changed in the file: {}; o keeps yours, t takes the file's, Esc cancels",
-                name_keys(&conflicts)
-            );
-            self.status_error = true;
-            self.conflict_ask = Some(conflicts);
+            self.ask_conflict(conflicts);
             return false;
         }
-        self.write(outside.len())
+        self.write(outside.len(), &[])
+    }
+
+    fn ask_conflict(&mut self, conflicts: Vec<String>) {
+        self.quit_ask = None;
+        self.status = format!(
+            "also changed in the file: {}; o keeps yours, t takes the file's, Esc cancels",
+            name_keys(&conflicts)
+        );
+        self.status_error = true;
+        self.conflict_ask = Some(conflicts);
+    }
+
+    /// Adds the changed settings that only fit this screen's server or theme.
+    fn with_dependents(&self, mut keys: Vec<String>) -> Vec<String> {
+        let server = keys.iter().any(|k| k == "plex.server");
+        let theme = keys.iter().any(|k| k == "theme.name");
+        keys.extend(self.cfg.changed_keys(&self.saved).into_iter().filter(|k| {
+            (server && k == "plex.music_section") || (theme && k.starts_with("theme."))
+        }));
+        keys
     }
 
     fn conflicts(&self, outside: &[String]) -> Vec<String> {
@@ -120,11 +134,17 @@ impl Screen {
         both.into_iter().filter(|k| differ.contains(k)).collect()
     }
 
-    /// `kept` is how many changes made elsewhere the file still has.
-    fn write(&mut self, kept: usize) -> bool {
-        let backup =
-            if self.path.exists() { Some(crate::setup::backup_config(&self.path)) } else { None };
-        if let Err(e) = self.cfg.save_changes(&self.path, &self.saved) {
+    /// `kept` is how many changes made elsewhere the file still has; the keys in
+    /// `except` are not written.
+    fn write(&mut self, kept: usize, except: &[String]) -> bool {
+        let mut backup = None;
+        let written = self.cfg.changed_text(&self.path, &self.saved, except).and_then(|text| {
+            if self.path.exists() {
+                backup = Some(crate::setup::backup_config(&self.path));
+            }
+            crate::config::write_text(&self.path, &text)
+        });
+        if let Err(e) = written {
             self.status = format!("save failed: {e:#}");
             self.status_error = true;
             return false;
@@ -181,21 +201,20 @@ impl Screen {
             return;
         };
         match key.code {
-            KeyCode::Char('o') => {
+            KeyCode::Char(answer @ ('o' | 't')) => {
                 self.conflict_ask = None;
                 let outside = Config::outside_changes(&self.path, &self.saved).unwrap_or_default();
-                let kept = outside.len().saturating_sub(conflicts.len());
-                self.write(kept);
-            }
-            KeyCode::Char('t') => {
-                self.conflict_ask = None;
-                let discarded = self.cfg.changed_keys(&self.saved).len();
-                self.reload_from_file();
-                self.status = format!(
-                    "took the file's version; discarded {discarded} change{}",
-                    if discarded == 1 { "" } else { "s" }
-                );
-                self.status_error = false;
+                let now = self.conflicts(&outside);
+                if now.iter().any(|k| !conflicts.contains(k)) {
+                    self.ask_conflict(now);
+                } else if answer == 'o' {
+                    self.write(outside.len().saturating_sub(now.len()), &[]);
+                } else if self.path.exists() {
+                    self.write(outside.len(), &self.with_dependents(conflicts));
+                } else {
+                    self.status = "config.toml is gone, so nothing was taken from it".into();
+                    self.status_error = true;
+                }
             }
             KeyCode::Esc => {
                 self.conflict_ask = None;
