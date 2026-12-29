@@ -62,6 +62,20 @@ All notable changes to shmc are documented here. The format follows
 - Leaving the Playlists tab right after highlighting a playlist no longer leaves its preview empty.
 - A theme's `bg` for `progress_fill` and `progress_track` colours a solid progress bar when it sets no `fg`.
 - Long radio names use the free space above the queue before they are shortened.
+- With one track on repeat, each time it plays through is reported to Plex as a play.
+- A Sonic Adventure always ends at the last track picked, even when the path passed through it earlier.
+- Moving quickly through the stations in Discover loads only the one you stop on, and Enter on a station that failed to load tries again.
+- Discover's Library and Top lists are read again when they are more than 5 minutes old, and scrolling goes on after a page fails to load.
+- Changing the period of a Top list keeps the cursor in the list.
+- Going back with `h` while an album opens in Discover keeps the cursor on the left.
+- With `ui.preview_tracks = 0`, a playlist opened in Discover shows its tracks, not only the first.
+- A station highlighted when `plex.allow_writes` is turned on loads its tracks.
+- `:add` used before the playlists have loaded no longer offers to create one that already exists.
+- Turning `plex.allow_writes` off closes an open `:add` list or question, so it can no longer change Plex.
+- Changing `ui.preview_tracks` also applies to playlists already shown.
+- Saving a visualizer setting while paused no longer starts cava.
+- The message about a new release stays for at least 2 seconds, also while a key is held.
+- `shmc --version` names the right commit after a rebuild from source.
 
 ## 0.5.1 — 2026-12-28
 
