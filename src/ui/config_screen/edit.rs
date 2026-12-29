@@ -326,8 +326,9 @@ impl Screen {
             return;
         }
         match key.code {
-            KeyCode::Esc => return self.finish_list(list),
-            _ if ctrl_c => return self.finish_list(list),
+            KeyCode::Esc => return self.finish_list(list, true),
+            // The way out of a list that is refused.
+            _ if ctrl_c => return self.finish_list(list, false),
             KeyCode::Down | KeyCode::Char('j') => {
                 list.cursor = (list.cursor + 1).min(list.rows.len().saturating_sub(1));
             }
@@ -356,8 +357,8 @@ impl Screen {
         self.editor = Some(Editor::List(list));
     }
 
-    /// Esc on the list: the rows become the setting.
-    fn finish_list(&mut self, list: ListEdit) {
+    /// The rows become the setting; `retry` keeps the list open when they are refused.
+    fn finish_list(&mut self, list: ListEdit, retry: bool) {
         let Some(setting) = self.selected() else {
             return;
         };
@@ -366,15 +367,20 @@ impl Screen {
             self.status_error = false;
             return;
         }
-        if setting.key == "ui.queue_columns" {
-            if let Some(problem) = crate::config::queue_columns_problem(&list.rows) {
-                self.status = format!("rejected: {problem}");
-                self.status_error = true;
-                return;
-            }
+        let problem = (setting.key == "ui.queue_columns")
+            .then(|| crate::config::queue_columns_problem(&list.rows))
+            .flatten();
+        let kept = if let Some(problem) = problem {
+            self.status = format!("rejected: {problem}");
+            self.status_error = true;
+            false
+        } else {
+            let rows = list.rows.iter().cloned().map(toml::Value::String).collect();
+            self.apply(setting, toml::Value::Array(rows))
+        };
+        if !kept && retry {
+            self.editor = Some(Editor::List(list));
         }
-        let value = toml::Value::Array(list.rows.into_iter().map(toml::Value::String).collect());
-        self.apply(setting, value);
     }
 
     fn cancel_field(&mut self) {

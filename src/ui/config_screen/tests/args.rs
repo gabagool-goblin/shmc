@@ -70,6 +70,15 @@ fn invalid_queue_columns_list_refused() {
     assert!(screen.status_error, "{}", screen.status);
     assert_eq!(screen.cfg.ui.queue_columns, crate::config::default_queue_columns());
     assert!(!screen.dirty());
+
+    // The rows are still there to be fixed, and Ctrl-C gives them up.
+    let Some(Editor::List(list)) = &screen.editor else {
+        panic!("the list closed on a rejected value");
+    };
+    assert!(list.rows.contains(&"bogus".to_string()), "{:?}", list.rows);
+    screen.handle(with_ctrl('c')).unwrap();
+    assert!(screen.editor.is_none());
+    assert_eq!(screen.cfg.ui.queue_columns, crate::config::default_queue_columns());
 }
 
 #[test]
