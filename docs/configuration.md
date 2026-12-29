@@ -254,6 +254,6 @@ Unknown commands and options are rejected before execution, with suggestions for
 Exit codes:
 
 - `0`: Success.
-- `1`: Error, failed `--check` or unexpected mpv exit.
+- `1`: Error, failed `--check`, unexpected mpv exit or unreadable keyboard input.
 - `2`: Invalid command or arguments.
 - `128 + n`: Process stopped by signal `n`.
