@@ -117,7 +117,8 @@
   (`reference_moves` in the tests).
 - A panic in the main or keyboard thread restores the terminal before the
   message prints. SIGTERM, SIGHUP and SIGINT (`src/lifecycle.rs`) take the same
-  way out as `q`, so mpv and cava shut down. shmc does not capture the mouse.
+  way out as `q`, so mpv and cava shut down; after 6 seconds the run
+  ends without the UI loop. shmc does not capture the mouse.
 
 ### Cava and power
 

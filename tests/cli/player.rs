@@ -220,6 +220,29 @@ fn a_signal_sets_the_exit_status_when_the_terminal_is_gone() {
 }
 
 #[test]
+fn a_signal_ends_a_player_that_cannot_draw() {
+    let home = short_dir();
+    let mut player = Player::start(home.path(), NO_CAVA);
+    // Unread output fills the terminal, and the next draw waits for good.
+    for _ in 0..40 {
+        for tab in ["1", "2"] {
+            player.press(tab);
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+    player.signal(libc::SIGTERM);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(player.child.try_wait().unwrap().is_none(), "the draw was not stuck");
+    let started = Instant::now();
+    let mut ended = None;
+    while ended.is_none() && started.elapsed() < Duration::from_secs(12) {
+        ended = player.child.try_wait().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(ended.and_then(|s| s.code()), Some(128 + libc::SIGTERM));
+}
+
+#[test]
 fn a_cava_that_is_still_starting_ends_with_the_player() {
     use std::os::unix::fs::PermissionsExt;
     let home = short_dir();
