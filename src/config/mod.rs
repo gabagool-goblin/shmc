@@ -12,6 +12,7 @@ pub use cava::{
     CavaConfig, CavaSettings, CAVA_FRAMERATE, CAVA_HIGHER_CUTOFF_HZ, CAVA_LOWER_CUTOFF_HZ,
     CAVA_NOISE_REDUCTION, CAVA_SENSITIVITY,
 };
+pub(crate) use file::Conflicts;
 pub(crate) use file::{ensure_config_dir, scrub_value, write_text};
 pub use file::{retired_keys, shared_config_warning};
 pub use paths::{

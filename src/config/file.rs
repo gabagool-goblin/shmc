@@ -37,6 +37,14 @@ fn same_value(a: &toml::Value, b: &toml::Value) -> bool {
     }
 }
 
+/// Whose value a save writes for the settings both sides changed.
+#[derive(Clone, Copy)]
+pub(crate) enum Conflicts<'a> {
+    None,
+    Mine(&'a [String]),
+    File(&'a [String]),
+}
+
 /// Keys whose value differs, and keys to delete: a cleared override is absent from `mine`.
 fn changed_and_removed<'a>(
     mine: &'a BTreeMap<String, toml::Value>,
@@ -237,15 +245,15 @@ impl Config {
     /// keys and edits made elsewhere. A file that cannot be read is left alone.
     /// A new file gets what differs from the defaults, whatever the baseline.
     pub fn save_changes(&self, path: &Path, baseline: &Config) -> Result<()> {
-        write_text(path, &self.changed_text(path, baseline, &[])?)
+        write_text(path, &self.changed_text(path, baseline, Conflicts::None)?)
     }
 
-    /// What [`Self::save_changes`] writes; the keys in `except` keep the file's value.
+    /// What [`Self::save_changes`] writes.
     pub(crate) fn changed_text(
         &self,
         path: &Path,
         baseline: &Config,
-        except: &[String],
+        conflicts: Conflicts,
     ) -> Result<String> {
         use toml_edit::DocumentMut;
         let defaults = Self::default();
@@ -263,13 +271,17 @@ impl Config {
         let mine = self.flat_values()?;
         let theirs = baseline.flat_values()?;
         let (changed, removed) = changed_and_removed(&mine, &theirs);
-        for key in changed.into_iter().filter(|k| !except.contains(k)) {
-            if let Some(value) = mine.get(key) {
-                set_in_document(&mut doc, key, value)?;
+        let (forced, left): (&[String], &[String]) = match conflicts {
+            Conflicts::None => (&[], &[]),
+            Conflicts::Mine(keys) => (keys, &[]),
+            Conflicts::File(keys) => (&[], keys),
+        };
+        let keys = changed.into_iter().chain(removed).filter(|k| !left.contains(k));
+        for key in keys.chain(forced) {
+            match mine.get(key) {
+                Some(value) => set_in_document(&mut doc, key, value)?,
+                None => remove_from_document(&mut doc, key),
             }
-        }
-        for key in removed.into_iter().filter(|k| !except.contains(k)) {
-            remove_from_document(&mut doc, key);
         }
         let text = format!("{header}{doc}");
         Self::parse(&text).map_err(|_| {

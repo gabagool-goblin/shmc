@@ -478,15 +478,13 @@ impl Screen {
     fn follow_server(&mut self, old: &str) -> String {
         use crate::setup::same_server;
         let (new, saved) = (&self.cfg.plex.server, &self.saved.plex);
-        if old.is_empty() || same_server(old, new) {
+        let had_one = !self.cfg.plex.music_section.is_empty();
+        let back = !new.is_empty() && same_server(&saved.server, new);
+        if same_server(old, new) || (old.is_empty() && (had_one || !back)) {
             return String::new();
         }
-        let had_one = !self.cfg.plex.music_section.is_empty();
-        self.cfg.plex.music_section = if same_server(&saved.server, new) {
-            saved.music_section.clone()
-        } else {
-            String::new()
-        };
+        self.cfg.plex.music_section =
+            if back { saved.music_section.clone() } else { String::new() };
         if had_one && self.cfg.plex.music_section.is_empty() {
             return "; plex.music_section cleared, it was for another server".into();
         }
