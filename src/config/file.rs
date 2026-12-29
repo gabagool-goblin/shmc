@@ -186,6 +186,15 @@ const NEW_FILE_HEADER: &str =
     "# shmc configuration: settings left out keep their defaults ('shmc config --list')\n\
      # Holds your Plex token: keep it private (chmod 600).\n\n";
 
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<()> {
+    if !path.exists() {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            ensure_config_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+    }
+    write_private(path, text)
+}
+
 impl Config {
     pub fn load(path: &PathBuf) -> Result<Self> {
         if !path.exists() {
@@ -225,9 +234,19 @@ impl Config {
     }
 
     /// Write only what differs from `baseline`, keeping comments, order, unknown
-    /// keys and edits made elsewhere. A file that does not parse is left alone.
+    /// keys and edits made elsewhere. A file that cannot be read is left alone.
     /// A new file gets what differs from the defaults, whatever the baseline.
     pub fn save_changes(&self, path: &Path, baseline: &Config) -> Result<()> {
+        write_text(path, &self.changed_text(path, baseline, &[])?)
+    }
+
+    /// What [`Self::save_changes`] writes; the keys in `except` keep the file's value.
+    pub(crate) fn changed_text(
+        &self,
+        path: &Path,
+        baseline: &Config,
+        except: &[String],
+    ) -> Result<String> {
         use toml_edit::DocumentMut;
         let defaults = Self::default();
         let (header, text, baseline) = if path.exists() {
@@ -235,9 +254,6 @@ impl Config {
                 .with_context(|| format!("reading {}", path.display()))?;
             ("", text, baseline)
         } else {
-            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                ensure_config_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
-            }
             (NEW_FILE_HEADER, String::new(), &defaults)
         };
         // The parse error quotes the offending line, which can be the token.
@@ -247,15 +263,19 @@ impl Config {
         let mine = self.flat_values()?;
         let theirs = baseline.flat_values()?;
         let (changed, removed) = changed_and_removed(&mine, &theirs);
-        for key in changed {
+        for key in changed.into_iter().filter(|k| !except.contains(k)) {
             if let Some(value) = mine.get(key) {
                 set_in_document(&mut doc, key, value)?;
             }
         }
-        for key in removed {
+        for key in removed.into_iter().filter(|k| !except.contains(k)) {
             remove_from_document(&mut doc, key);
         }
-        write_private(path, &format!("{header}{doc}"))
+        let text = format!("{header}{doc}");
+        Self::parse(&text).map_err(|_| {
+            anyhow::anyhow!("config.toml has a value shmc cannot read, so nothing was written")
+        })?;
+        Ok(text)
     }
 
     pub fn changed_keys(&self, baseline: &Config) -> Vec<String> {
