@@ -8,7 +8,7 @@ Sign in with plex.tv: shmc shows a code to enter at [plex.tv/link](https://plex.
 
 Or enter a server URL and token. To find your Plex token, open a track in Plex Web, select **Get Info**, then **View XML**. The URL ends with `X-Plex-Token=...`.
 
-Once the server answers, setup asks which music library to use if there is more than one, then whether to send plays to Plex (`plex.report_playback`), whether to let shmc write to the server (`plex.allow_writes`) and whether to check for updates at start (`ui.check_for_updates`). All three default to no, and running setup again offers your current answers. Everything else is in `shmc config`.
+Once the server answers, setup asks which music library to use if there is more than one, then whether to send plays to Plex (`plex.report_playback`), whether to let shmc write to the server (`plex.allow_writes`) and whether to check for updates at start (`ui.check_for_updates`). All three default to no, and running setup again offers your current answers. A new config file holds only the settings that differ from their defaults. Everything else is in `shmc config`.
 
 The config contains your Plex token. shmc writes it and its `config.toml.bak` backup atomically with permissions set to `600`. With an `http://` server, the token is sent unencrypted. `shmc config --check` warns about this; use HTTPS or a VPN when connecting outside your local network.
 

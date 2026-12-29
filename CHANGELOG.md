@@ -16,6 +16,17 @@ All notable changes to shmc are documented here. The format follows
 - Radio, similar tracks and Sonic Adventure are no longer refused when the server does not list its Plex Pass features.
 - Covers up to about 6000 × 6000 pixels are shown.
 - One unusual entry no longer makes a whole list, a search or the plex.tv sign-in fail.
+- Saving a setting keeps the comment lines above it.
+- Setup notices a wrong Plex token, and no longer keeps the music library of another server.
+- A new config file holds only the settings that differ from the defaults.
+- A config file that is a link stays a link when its target is missing.
+- `shmc config --check` reports every misspelled or out-of-range value, a music library the server does not have and an mpv that cannot run.
+- `shmc config --check` can be saved to a file or cut short by a pipe.
+- A config saved while the player is starting is applied.
+- Stopping setup at the token prompt restores the terminal.
+- `shmc update` removes the folder an interrupted update left behind.
+- Logs are never written to a directory that other users can open.
+- The installer installs to a relative directory, follows `--version` inside a checkout, works with a custom Cargo target directory and says when a download failed.
 
 ## 0.5.1 — 2026-12-28
 
