@@ -329,8 +329,14 @@ impl App {
             return;
         }
         match &mut self.discover.pane {
-            // An album opened from the old rows stays open.
-            _ if renewed && !self.discover.back.is_empty() => {}
+            // An album opened from the old rows stays open; Esc shows the new ones.
+            opened if renewed && !self.discover.back.is_empty() => {
+                let opened = std::mem::take(opened);
+                let at = self.discover.back[0].selected_key();
+                self.show_library(list);
+                self.discover.pane.select_key(at.as_deref());
+                self.discover.back[0] = std::mem::replace(&mut self.discover.pane, opened);
+            }
             Pane::Tracks(pane) if pane.source == TracksSource::Library(list) && !renewed => {
                 pane.tracks.extend(kept);
                 pane.total = total;
