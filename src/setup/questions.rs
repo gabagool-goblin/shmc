@@ -26,8 +26,37 @@ pub(super) async fn music_libraries(server: &str, token: &str) -> Option<Vec<Sec
     tokio::time::timeout(LIBRARY_WAIT, client.music_sections()).await.ok()?.ok()
 }
 
+/// `None` when the server did not list its libraries.
+pub(super) fn choose_library(
+    cfg: &mut Config,
+    server: &str,
+    libraries: Option<&[Section]>,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<()> {
+    match libraries {
+        Some([]) => writeln!(out, "  ! this server has no music library")?,
+        Some(libraries) => return ask_library(cfg, libraries, input, out),
+        None => {}
+    }
+    // The saved id only means something on the server it came from.
+    if !cfg.plex.music_section.is_empty() && !same_server(&cfg.plex.server, server) {
+        cfg.plex.music_section.clear();
+        writeln!(out, "  ! the saved music library was on another server; using the first one")?;
+    }
+    Ok(())
+}
+
+fn same_server(a: &str, b: &str) -> bool {
+    let parts = |s: &str| {
+        let url = url::Url::parse(s.trim()).ok()?;
+        Some((url.origin(), url.path().trim_end_matches('/').to_string()))
+    };
+    a == b || parts(a).is_some_and(|a| Some(a) == parts(b))
+}
+
 /// An empty `plex.music_section` already means the first library, so Enter keeps it empty.
-pub(super) fn ask_library(
+fn ask_library(
     cfg: &mut Config,
     libraries: &[Section],
     input: &mut impl BufRead,
@@ -126,6 +155,24 @@ mod tests {
         cfg.plex.music_section = "7".into();
         answer_library(&mut cfg, &two_libraries(), "\n");
         assert_eq!(cfg.plex.music_section, "7");
+    }
+
+    #[test]
+    fn another_server_without_a_list_drops_the_saved_library() {
+        let same = ["http://a:32400", "http://A:32400/", " http://a:32400"];
+        let answers = same.map(|s| (s, "7")).into_iter().chain([("http://b:32400", "")]);
+        for (server, kept) in answers {
+            for libraries in [None, Some(&[][..])] {
+                let mut cfg = Config::default();
+                cfg.plex.server = "http://a:32400".into();
+                cfg.plex.music_section = "7".into();
+                let (mut input, mut out) = (Cursor::new(""), Vec::new());
+                choose_library(&mut cfg, server, libraries, &mut input, &mut out).unwrap();
+                assert_eq!(cfg.plex.music_section, kept, "{server}");
+                let said = String::from_utf8(out).unwrap().contains("another server");
+                assert_eq!(said, kept.is_empty(), "{server}");
+            }
+        }
     }
 
     #[test]
