@@ -815,6 +815,7 @@ noise_reduction = 77
                 _ => panic!("no restart"),
             }
         }
+        next_frame(&mut events).await;
         control.shutdown().await;
 
         let tries = std::fs::read_to_string(&tries).expect("tries");
