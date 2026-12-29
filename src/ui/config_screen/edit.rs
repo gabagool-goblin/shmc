@@ -473,22 +473,29 @@ impl Screen {
         }
     }
 
-    /// A library id only means something on the server it came from. Returns the note
-    /// for the status.
-    fn follow_server(&mut self, old: &str) -> String {
+    /// A library id only means something on the server it came from. True when cleared.
+    fn follow_server(&mut self, old: &str) -> bool {
         use crate::setup::same_server;
         let (new, saved) = (&self.cfg.plex.server, &self.saved.plex);
         let had_one = !self.cfg.plex.music_section.is_empty();
         let back = !new.is_empty() && same_server(&saved.server, new);
         if same_server(old, new) || (old.is_empty() && (had_one || !back)) {
-            return String::new();
+            return false;
         }
         self.cfg.plex.music_section =
             if back { saved.music_section.clone() } else { String::new() };
-        if had_one && self.cfg.plex.music_section.is_empty() {
-            return "; plex.music_section cleared, it was for another server".into();
-        }
-        String::new()
+        had_one && self.cfg.plex.music_section.is_empty()
+    }
+
+    /// The token is sent to the new address, which can be another server.
+    fn token_kept(&self, old: &str) -> bool {
+        use crate::setup::same_server;
+        let (now, saved) = (&self.cfg.plex, &self.saved.plex);
+        let as_saved = now.token == saved.token && same_server(&now.server, &saved.server);
+        !now.server.is_empty()
+            && !now.token.is_empty()
+            && !same_server(old, &now.server)
+            && !as_saved
     }
 
     fn apply(&mut self, setting: &Setting, value: toml::Value) -> bool {
@@ -500,10 +507,22 @@ impl Screen {
                 if setting.key == "theme.name" && self.cfg.theme.name != old_name {
                     dropped = self.clear_overrides();
                 }
-                if setting.key == "plex.server" {
-                    dropped = self.follow_server(&old_server);
-                }
                 self.status = format!("{} = {}", setting.key, self.value(setting));
+                if setting.key == "plex.server" {
+                    let cleared = self.follow_server(&old_server);
+                    let note = match (self.token_kept(&old_server), cleared) {
+                        (true, true) => {
+                            "plex.token kept: is it for this server? plex.music_section cleared"
+                        }
+                        (true, false) => "plex.token kept: is it for this server?",
+                        (false, true) => "plex.music_section cleared, it was for another server",
+                        (false, false) => "",
+                    };
+                    // A long address would push the note off the row.
+                    if !note.is_empty() {
+                        self.status = note.into();
+                    }
+                }
                 // The value is kept; say why a dimmed row has no effect.
                 let values = self.values();
                 if let Some(reason) = self.unused_because(setting, &values) {

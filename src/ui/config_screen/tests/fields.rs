@@ -312,6 +312,47 @@ fn another_server_drops_the_music_library() {
 }
 
 #[test]
+fn a_new_server_says_that_the_token_stays() {
+    let far = "https://192-168-1-20.0123456789abcdef0123456789abcdef.plex.direct:32400";
+    let note = "plex.token kept: is it for this server?";
+    let (one, two) = ("http://one:32400", "http://two:32400");
+    let (server, token) = ("plex.server", "plex.token");
+    // What is saved, the edits, and whether the last one shows the note.
+    type Edits<'a> = &'a [(&'a str, &'a str)];
+    let cases: [((&str, &str), Edits, bool); 9] = [
+        ((one, "fake-1"), &[(server, two)], true),
+        ((one, "fake-1"), &[(server, "http://one:32400/")], false),
+        ((one, "fake-1"), &[(server, two), (server, one)], false),
+        ((one, "fake-1"), &[(server, "")], false),
+        ((one, "fake-1"), &[(server, ""), (server, two)], true),
+        ((one, "fake-1"), &[(token, "fake-2"), (server, two)], true),
+        ((one, "fake-1"), &[(server, two), (token, "fake-2"), (server, ""), (server, far)], true),
+        (("", "fake-1"), &[(server, two)], true),
+        (("", ""), &[(server, two)], false),
+    ];
+    for ((saved_server, saved_token), edits, noted) in cases {
+        let mut screen = ctx();
+        screen.cfg.plex.server = saved_server.into();
+        screen.cfg.plex.token = saved_token.into();
+        screen.saved = screen.cfg.clone();
+        for (key, value) in edits {
+            assert!(screen.set(crate::inventory::find(key).unwrap(), value), "{}", screen.status);
+        }
+        assert_eq!(screen.status.contains(note), noted, "{edits:?}: {}", screen.status);
+    }
+
+    let mut screen = ctx();
+    screen.cfg.plex.server = one.into();
+    screen.cfg.plex.token = "fake-1".into();
+    screen.cfg.plex.music_section = "7".into();
+    screen.saved = screen.cfg.clone();
+    screen.set(crate::inventory::find(server).unwrap(), far);
+    let shown = frame(&mut screen, 70, 24);
+    assert!(shown.contains(&format!("{note} plex.music_section cleared")), "{shown}");
+    assert_eq!(screen.cfg.plex.token, "fake-1");
+}
+
+#[test]
 fn modified_letters_are_not_commands() {
     let alt = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
     let mut screen = ctx();
