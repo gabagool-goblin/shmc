@@ -12,18 +12,7 @@ fn no_home() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::NotFound, crate::config::NO_HOME)
 }
 
-/// The cache root, created 0700 (`~/.cache` is often world-readable).
-pub fn ensure_cache_dir() -> Option<PathBuf> {
-    match try_ensure_cache_dir() {
-        Ok(dir) => Some(dir),
-        Err(e) => {
-            tracing::warn!("cannot make the cache dir private: {e}");
-            self::dir()
-        }
-    }
-}
-
-/// [`ensure_cache_dir`], but a directory that cannot be made 0700 is an error.
+/// The cache root (`~/.cache` is often world-readable); one that cannot be made 0700 is an error.
 pub fn try_ensure_cache_dir() -> std::io::Result<PathBuf> {
     let dir = self::dir().ok_or_else(no_home)?;
     ensure_private_dir(&dir)?;

@@ -108,7 +108,7 @@ fn run() -> Result<()> {
     let Some(config_path) = config_path else {
         bail!(config::NO_HOME);
     };
-    if config::cache_dir().is_none() || config::usable_log_dir().is_none() {
+    if config::cache_dir().is_none() {
         bail!(config::NO_HOME);
     }
 
@@ -318,8 +318,10 @@ fn print_help(config_path: Option<&std::path::Path>) {
     );
 }
 
+const NO_LOG_DIR: &str = "no private directory for the logs";
+
 fn cache_command(rest: &[String]) -> Result<()> {
-    let (Some(root), Some(logs)) = (config::cache_dir(), config::usable_log_dir()) else {
+    let Some(root) = config::cache_dir() else {
         bail!(config::NO_HOME);
     };
     println!("shmc cache");
@@ -332,18 +334,22 @@ fn cache_command(rest: &[String]) -> Result<()> {
     }
 
     let art = cache::dir_stats(&root.join("art"));
-    let log = std::fs::metadata(logs.join("shmc.log")).map(|m| m.len()).unwrap_or(0);
-    let mpv_log = std::fs::metadata(logs.join("mpv.log")).map(|m| m.len()).unwrap_or(0);
     let total = cache::dir_stats(&root);
     println!("  album art: {} files, {}", art.files, cache::human_bytes(art.bytes));
     println!("  total:     {} files, {}", total.files, cache::human_bytes(total.bytes));
-    println!("  logs:      {}", logs.display());
-    println!(
-        "             {} (shmc.log {} + mpv.log {})",
-        cache::human_bytes(log + mpv_log),
-        cache::human_bytes(log),
-        cache::human_bytes(mpv_log)
-    );
+    if let Some(logs) = config::usable_log_dir() {
+        let size = |name| std::fs::metadata(logs.join(name)).map_or(0, |m| m.len());
+        let (log, mpv_log) = (size("shmc.log"), size("mpv.log"));
+        println!("  logs:      {}", logs.display());
+        println!(
+            "             {} (shmc.log {} + mpv.log {})",
+            cache::human_bytes(log + mpv_log),
+            cache::human_bytes(log),
+            cache::human_bytes(mpv_log)
+        );
+    } else {
+        println!("  logs:      {NO_LOG_DIR}");
+    }
     println!();
     println!("  'shmc cache clear' empties it");
     Ok(())
@@ -351,9 +357,7 @@ fn cache_command(rest: &[String]) -> Result<()> {
 
 fn log_command(rest: &[String]) -> Result<()> {
     let lines: usize = rest.iter().filter_map(|a| a.parse().ok()).next().unwrap_or(60);
-    let Some(root) = config::usable_log_dir() else {
-        bail!(config::NO_HOME);
-    };
+    let root = config::usable_log_dir().context(NO_LOG_DIR)?;
     to_stdout(|out| {
         for name in ["shmc.log", "mpv.log"] {
             let path = root.join(name);
