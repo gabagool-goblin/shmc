@@ -32,7 +32,7 @@ Run `shmc config` to check your setup and open the editor. It has three tabs:
 | `s` | Show unsaved changes; press again to save |
 | `q` | Quit, with confirmation if there are unsaved changes |
 
-`plex.server`, `plex.token` and `plex.music_section` cannot be reset. The token is shown as `(changed)` in the unsaved changes list.
+`plex.server`, `plex.token` and `plex.music_section` cannot be reset. The token is shown as `(changed)` in the unsaved changes list, and a login in the server address only while you edit it.
 
 Changes are saved in place. Existing comments, key order and unknown settings are preserved.
 

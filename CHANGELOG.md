@@ -41,6 +41,15 @@ All notable changes to shmc are documented here. The format follows
 - A config file that cannot be reached is reported, not treated as missing.
 - `--config` refuses an empty name or an option, and accepts file names that are not valid text.
 - `shmc --help`, `--version` and `cache` can be cut short by a pipe, and the player refuses to start when its output is not a terminal.
+- The config screen hides a login in the server address, except while you edit it.
+- A config save that fails keeps the last good `config.toml.bak`.
+- When a setting also changed in the file, taking the file's value keeps your other unsaved changes.
+- Choosing the default audio source on the config screen no longer stops the visualizer.
+- A misspelled queue column no longer discards the other changes to the list.
+- Changing the Plex server on the config screen clears the music library chosen on the old one.
+- Resetting the theme also clears the colours and symbols changed on top of it, and resetting the icons shows at once.
+- Ctrl and Alt combinations no longer act as plain letters on the config screen.
+- Long results on the Diagnostics tab can be scrolled to the end.
 
 ## 0.5.1 — 2026-12-28
 
