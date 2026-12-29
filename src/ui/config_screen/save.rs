@@ -89,14 +89,30 @@ impl Screen {
 
     /// True when written.
     pub(super) fn save(&mut self) -> bool {
-        // Unreadable is a plain save; the writer refuses a file that does not parse.
-        let outside = Config::outside_changes(&self.path, &self.saved).unwrap_or_default();
+        let outside = match self.outside_changes() {
+            Ok(outside) => outside,
+            Err(e) => return self.save_failed(&e),
+        };
         let conflicts = self.conflicts(&outside);
         if !conflicts.is_empty() {
             self.ask_conflict(conflicts);
             return false;
         }
         self.write(outside.len(), Conflicts::None)
+    }
+
+    /// None for a file that is not there, which a save creates.
+    fn outside_changes(&self) -> anyhow::Result<Vec<String>> {
+        if !self.path.exists() {
+            return Ok(Vec::new());
+        }
+        Config::outside_changes(&self.path, &self.saved)
+    }
+
+    fn save_failed(&mut self, e: &anyhow::Error) -> bool {
+        self.status = format!("save failed: {e:#}");
+        self.status_error = true;
+        false
     }
 
     fn ask_conflict(&mut self, conflicts: Vec<String>) {
@@ -113,9 +129,7 @@ impl Screen {
     /// server, and overrides their theme, so those conflict together.
     fn conflicts(&self, outside: &[String]) -> Vec<String> {
         let mine = self.cfg.changed_keys(&self.saved);
-        let Some(file) =
-            std::fs::read_to_string(&self.path).ok().and_then(|text| Config::parse(&text).ok())
-        else {
+        let Some(file) = self.file() else {
             return Vec::new();
         };
         let of_server = |k: &str| matches!(k, "plex.server" | "plex.token" | "plex.music_section");
@@ -135,6 +149,7 @@ impl Screen {
 
     /// `kept` is how many changes made elsewhere the file still has.
     fn write(&mut self, kept: usize, conflicts: Conflicts) -> bool {
+        let before = self.file().unwrap_or_else(|| self.saved.clone());
         let mut backup = None;
         let written = self.cfg.changed_text(&self.path, &self.saved, conflicts).and_then(|text| {
             if self.path.exists() {
@@ -143,11 +158,8 @@ impl Screen {
             crate::config::write_text(&self.path, &text)
         });
         if let Err(e) = written {
-            self.status = format!("save failed: {e:#}");
-            self.status_error = true;
-            return false;
+            return self.save_failed(&e);
         }
-        let before = self.saved.clone();
         self.reload_from_file();
         let later = before.next_start_changes(&self.cfg);
         self.status_error = false;
@@ -181,11 +193,13 @@ impl Screen {
         true
     }
 
+    fn file(&self) -> Option<Config> {
+        std::fs::read_to_string(&self.path).ok().and_then(|text| Config::parse(&text).ok())
+    }
+
     fn reload_from_file(&mut self) {
         let look = self.look();
-        if let Some(mut cfg) =
-            std::fs::read_to_string(&self.path).ok().and_then(|text| Config::parse(&text).ok())
-        {
+        if let Some(mut cfg) = self.file() {
             cfg.theme.dir = self.cfg.theme.dir.clone();
             self.cfg = cfg;
         }
@@ -207,15 +221,16 @@ impl Screen {
         match key.code {
             KeyCode::Char(answer @ ('o' | 't')) => {
                 self.conflict_ask = None;
-                let outside = Config::outside_changes(&self.path, &self.saved);
-                let readable = outside.is_ok();
-                let outside = outside.unwrap_or_default();
+                let outside = match self.outside_changes() {
+                    Ok(outside) => outside,
+                    Err(e) => {
+                        self.save_failed(&e);
+                        return;
+                    }
+                };
                 let now = self.conflicts(&outside);
-                if !readable && answer == 'o' {
+                if answer == 'o' && !self.path.exists() {
                     self.write(0, Conflicts::None);
-                } else if !readable {
-                    self.status = "config.toml cannot be read, so nothing was taken from it".into();
-                    self.status_error = true;
                 } else if now.is_empty() {
                     self.status = "config.toml changed again, so nothing was saved".into();
                     self.status_error = true;
