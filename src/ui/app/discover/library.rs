@@ -156,7 +156,8 @@ impl App {
 
     fn renew_stale(&mut self, list: LibraryList, now: i64) {
         let data = &mut self.discover.library.lists[list.index()];
-        if data.stale(now) {
+        // Never played is a random pick: a second read brings other albums.
+        if list != LibraryList::NeverPlayed && data.stale(now) {
             data.generation += 1;
             data.renewing = true;
             self.request_library(list, 0, now);
@@ -291,6 +292,15 @@ impl App {
                 // The next visit asks again.
                 data.asked_at = 0;
                 return self.transient_err(msg);
+            }
+            if let (LibraryOutcome::Tracks(page), true) = (&outcome, list.paged()) {
+                let pane = self.discover.back.first().unwrap_or(&self.discover.pane);
+                let row = pane.cursor().map_or(0, |(row, _)| row);
+                let more = page.total.is_some_and(|total| total > page.rows);
+                // The cursor's row is not on the first page.
+                if self.discover.followed == Some(Row::Library(list)) && more && row >= page.rows {
+                    return;
+                }
             }
             let (generation, asked_at, span) = (data.generation, data.asked_at, data.span);
             *data = ListData { generation, asked_at, span, ..Default::default() };

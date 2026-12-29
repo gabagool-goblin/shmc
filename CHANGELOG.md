@@ -65,7 +65,7 @@ All notable changes to shmc are documented here. The format follows
 - With one track on repeat, each time it plays through is reported to Plex as a play.
 - A Sonic Adventure always ends at the last track picked, even when the path passed through it earlier.
 - Moving quickly through the stations in Discover loads only the one you stop on, and Enter on a station that failed to load tries again.
-- Discover's Library and Top lists are read again when they are more than 5 minutes old, and scrolling goes on after a page fails to load.
+- Discover's Recently played, Top rated and Top lists are read again when they are more than 5 minutes old, and scrolling goes on after a page fails to load.
 - Changing the period of a Top list keeps the cursor in the list.
 - Going back with `h` while an album opens in Discover keeps the cursor on the left.
 - With `ui.preview_tracks = 0`, a playlist opened in Discover shows its tracks, not only the first.
