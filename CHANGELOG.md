@@ -50,6 +50,17 @@ All notable changes to shmc are documented here. The format follows
 - Resetting the theme also clears the colours and symbols changed on top of it, and resetting the icons shows at once.
 - Ctrl and Alt combinations no longer act as plain letters on the config screen.
 - Long results on the Diagnostics tab can be scrolled to the end.
+- The visualizer tries the next audio source when cava takes a while to refuse one.
+- Making the window taller and then shorter no longer leaves the Queue cursor out of view with another track highlighted.
+- `ui.art_pct = 0` hides the cover, as documented, and `ui.art_metadata` also works with `ui.art_square = false`.
+- The cover and the track length are cleared when playback stops or the queue ends.
+- On narrow terminals the volume, the mode flags beside a sleep timer and the open tab's name are no longer cut off.
+- Only the pane with the focus shows the bright cursor.
+- Every column of the tracks selected with `v` is readable.
+- The Playlists tab says when playlists are loading, could not be loaded or are empty.
+- Leaving the Playlists tab right after highlighting a playlist no longer leaves its preview empty.
+- A theme's `bg` for `progress_fill` and `progress_track` colours a solid progress bar.
+- Long radio names use the free space above the queue before they are shortened.
 
 ## 0.5.1 — 2026-12-28
 
