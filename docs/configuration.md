@@ -207,14 +207,14 @@ In Audio MIDI Setup, create a Multi-Output Device with your speakers first and B
 source = "BlackHole 2ch"
 ```
 
-To inspect cava's configuration or errors, run:
+To see cava's configuration and errors, print its files while the visualizer is on. They are removed when cava stops.
 
 ```sh
 # macOS
-cava -p ~/Library/Caches/shmc/cava/config
+cat ~/Library/Caches/shmc/cava/*
 
 # Linux
-cava -p ~/.cache/shmc/cava/config
+cat ~/.cache/shmc/cava/*
 ```
 
 ## Files
