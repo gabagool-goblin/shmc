@@ -5,7 +5,7 @@ use crate::ui::config_screen::Screen;
 use crate::ui::theme;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
 impl Screen {
@@ -19,7 +19,8 @@ impl Screen {
             return;
         }
 
-        let lines = self.report_lines();
+        // The last column is the scrollbar's.
+        let lines = self.report_lines(inner.width.saturating_sub(1) as usize);
         let total = lines.len();
         // A check can take most of a minute, so the hint is always visible.
         let (hint, hint_style) = if self.checking {
@@ -44,30 +45,31 @@ impl Screen {
         let offset = self.diag_scroll;
         let shown: Vec<Line> = lines.into_iter().skip(offset).take(report_h).collect();
         f.render_widget(
-            Paragraph::new(shown).wrap(Wrap { trim: false }),
+            Paragraph::new(shown),
             Rect { width: report_area.width.saturating_sub(1), ..report_area },
         );
         crate::ui::scrollbar::render_scrollbar(f, report_area, total, offset, report_h);
     }
 
-    fn report_lines(&self) -> Vec<Line<'static>> {
+    /// Wrapped here, not by the widget: scrolling counts the rows on screen.
+    fn report_lines(&self, width: usize) -> Vec<Line<'static>> {
         let mut lines: Vec<Line> = Vec::new();
         if let Some(error) = &self.check_error {
-            lines.push(Line::from(Span::styled(error.clone(), theme::error())));
-            return lines;
+            let rows = wrapped(error, width).into_iter();
+            return rows.map(|row| Line::from(Span::styled(row, theme::error()))).collect();
         }
         match &self.report {
             None => {}
             Some(report) => {
                 lines.push(Line::from(Span::styled("config", theme::secondary())));
                 for entry in &report.settings {
-                    entry_lines(&mut lines, entry, false);
+                    entry_lines(&mut lines, entry, false, width);
                 }
                 for section in &report.sections {
                     lines.push(Line::from(""));
                     lines.push(Line::from(Span::styled(section.title, theme::secondary())));
                     for entry in &section.entries {
-                        entry_lines(&mut lines, entry, true);
+                        entry_lines(&mut lines, entry, true, width);
                     }
                 }
                 lines.push(Line::from(""));
@@ -80,15 +82,43 @@ impl Screen {
 
 /// One check result as the CLI prints it: a passed setting has no symbol,
 /// a passed check a tick.
-fn entry_lines(lines: &mut Vec<Line<'static>>, entry: &doctor::Entry, check: bool) {
+fn entry_lines(lines: &mut Vec<Line<'static>>, entry: &doctor::Entry, check: bool, width: usize) {
     let (symbol, style) = match entry.severity {
         doctor::Severity::Ok if check => ("✔ ", theme::text()),
         doctor::Severity::Ok => ("", theme::text()),
         doctor::Severity::Warn => ("! ", theme::secondary()),
         doctor::Severity::Fail => ("✘ ", theme::error()),
     };
-    for (i, line) in entry.text.lines().enumerate() {
+    let rows = entry.text.lines().flat_map(|line| wrapped(line, width.saturating_sub(4)));
+    for (i, row) in rows.enumerate() {
         let prefix = if i == 0 { format!("  {symbol}") } else { "    ".to_string() };
-        lines.push(Line::from(vec![Span::styled(prefix, style), Span::raw(line.to_string())]));
+        lines.push(Line::from(vec![Span::styled(prefix, style), Span::raw(row)]));
     }
+}
+
+/// Breaks between words, and inside one wider than `width`.
+fn wrapped(text: &str, width: usize) -> Vec<String> {
+    let mut rows = Vec::new();
+    let (mut row, mut used) = (String::new(), 0);
+    for word in text.split_inclusive(' ') {
+        let fits = used + theme::str_width(word.trim_end()) <= width;
+        if !fits && !row.trim().is_empty() {
+            rows.push(std::mem::take(&mut row));
+            used = 0;
+        }
+        for c in word.chars() {
+            let w = theme::str_width(c.encode_utf8(&mut [0; 4]));
+            if used + w > width && c == ' ' {
+                continue;
+            }
+            if used + w > width && !row.is_empty() {
+                rows.push(std::mem::take(&mut row));
+                used = 0;
+            }
+            row.push(c);
+            used += w;
+        }
+    }
+    rows.push(row);
+    rows
 }
