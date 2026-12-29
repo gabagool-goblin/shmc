@@ -46,6 +46,8 @@ pub fn init() {
             RedactedLog(file)
         })
         .with_ansi(false)
+        // Its report of a failed write goes to stderr, over the player.
+        .log_internal_errors(false)
         .init();
 }
 
