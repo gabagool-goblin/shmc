@@ -1,4 +1,5 @@
 use super::{shown_values, Screen, Tab};
+use crate::config::Conflicts;
 use crate::config::{Config, SettingRow};
 use crate::inventory::{self, Kind};
 use crate::ui::theme;
@@ -95,7 +96,7 @@ impl Screen {
             self.ask_conflict(conflicts);
             return false;
         }
-        self.write(outside.len(), &[])
+        self.write(outside.len(), Conflicts::None)
     }
 
     fn ask_conflict(&mut self, conflicts: Vec<String>) {
@@ -108,36 +109,34 @@ impl Screen {
         self.conflict_ask = Some(conflicts);
     }
 
-    /// Adds the changed settings that only fit this screen's server or theme.
-    fn with_dependents(&self, mut keys: Vec<String>) -> Vec<String> {
-        let server = keys.iter().any(|k| k == "plex.server");
-        let theme = keys.iter().any(|k| k == "theme.name");
-        keys.extend(self.cfg.changed_keys(&self.saved).into_iter().filter(|k| {
-            (server && k == "plex.music_section") || (theme && k.starts_with("theme."))
-        }));
-        keys
-    }
-
+    /// Settings changed here and in the file. A token and a library only fit their
+    /// server, and overrides their theme, so those conflict together.
     fn conflicts(&self, outside: &[String]) -> Vec<String> {
         let mine = self.cfg.changed_keys(&self.saved);
-        let both: Vec<String> = outside.iter().filter(|k| mine.contains(k)).cloned().collect();
-        if both.is_empty() {
-            return both;
-        }
         let Some(file) =
             std::fs::read_to_string(&self.path).ok().and_then(|text| Config::parse(&text).ok())
         else {
             return Vec::new();
         };
-        let differ = self.cfg.changed_keys(&file);
-        both.into_iter().filter(|k| differ.contains(k)).collect()
+        let of_server = |k: &str| matches!(k, "plex.server" | "plex.token" | "plex.music_section");
+        let of_theme = |k: &str| k.starts_with("theme.");
+        let both =
+            |of: fn(&str) -> bool| mine.iter().any(|k| of(k)) && outside.iter().any(|k| of(k));
+        let server =
+            both(of_server) && !crate::setup::same_server(&self.cfg.plex.server, &file.plex.server);
+        let theme = both(of_theme) && self.cfg.theme.name != file.theme.name;
+        let clash = |k: &String| {
+            (server && of_server(k))
+                || (theme && of_theme(k))
+                || (mine.contains(k) && outside.contains(k))
+        };
+        self.cfg.changed_keys(&file).into_iter().filter(clash).collect()
     }
 
-    /// `kept` is how many changes made elsewhere the file still has; the keys in
-    /// `except` are not written.
-    fn write(&mut self, kept: usize, except: &[String]) -> bool {
+    /// `kept` is how many changes made elsewhere the file still has.
+    fn write(&mut self, kept: usize, conflicts: Conflicts) -> bool {
         let mut backup = None;
-        let written = self.cfg.changed_text(&self.path, &self.saved, except).and_then(|text| {
+        let written = self.cfg.changed_text(&self.path, &self.saved, conflicts).and_then(|text| {
             if self.path.exists() {
                 backup = Some(crate::setup::backup_config(&self.path));
             }
@@ -209,15 +208,16 @@ impl Screen {
                 self.conflict_ask = None;
                 let outside = Config::outside_changes(&self.path, &self.saved).unwrap_or_default();
                 let now = self.conflicts(&outside);
-                if now.iter().any(|k| !conflicts.contains(k)) {
+                if now.is_empty() {
+                    self.status = "config.toml changed again, so nothing was saved".into();
+                    self.status_error = true;
+                } else if now != conflicts {
                     self.ask_conflict(now);
                 } else if answer == 'o' {
-                    self.write(outside.len().saturating_sub(now.len()), &[]);
-                } else if self.path.exists() {
-                    self.write(outside.len(), &self.with_dependents(conflicts));
+                    let kept = outside.iter().filter(|k| !now.contains(k)).count();
+                    self.write(kept, Conflicts::Mine(&now));
                 } else {
-                    self.status = "config.toml is gone, so nothing was taken from it".into();
-                    self.status_error = true;
+                    self.write(outside.len(), Conflicts::File(&now));
                 }
             }
             KeyCode::Esc => {

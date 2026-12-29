@@ -103,3 +103,125 @@ fn a_new_conflict_is_asked_about_before_saving() {
         assert_eq!((on_disk.art_pct, on_disk.scrolloff), want, "{answer}");
     }
 }
+
+/// The server, its token and its library, in the file and on the screen.
+type Plex = [&'static str; 3];
+
+fn plex_text([server, token, section]: Plex) -> String {
+    format!("[plex]\nserver = \"http://{server}:32400\"\ntoken = \"{token}\"\nmusic_section = \"{section}\"\n")
+}
+
+/// Starts from `a`, makes the two changes and returns the screen and its file.
+fn changed_on_both_sides(
+    mine: Plex,
+    file: Plex,
+) -> (tempfile::TempDir, std::path::PathBuf, Screen) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, plex_text(["a", "fake-a", "3"])).unwrap();
+    let mut screen = ctx_for(path.clone(), Config::read(&path).unwrap());
+    screen.cfg.plex.server = format!("http://{}:32400", mine[0]);
+    screen.cfg.plex.token = mine[1].into();
+    screen.cfg.plex.music_section = mine[2].into();
+    screen.cfg.ui.scrolloff = 9;
+    std::fs::write(&path, plex_text(file)).unwrap();
+    (dir, path, screen)
+}
+
+fn assert_saved(path: &std::path::PathBuf, want: Plex, case: &str) {
+    let on_disk = Config::read(path).unwrap();
+    let want = Config::parse(&plex_text(want)).unwrap().plex;
+    let got = &on_disk.plex;
+    assert!(
+        (&got.server, &got.token, &got.music_section)
+            == (&want.server, &want.token, &want.music_section),
+        "{case}: {} with library {}",
+        got.server,
+        got.music_section
+    );
+    assert_eq!(on_disk.ui.scrolloff, 9, "{case}");
+}
+
+/// A token or a library only fits its own server, whichever of them changed.
+#[test]
+fn a_save_never_mixes_two_servers() {
+    for (mine, file) in [
+        (["c", "fake-c", ""], ["b", "fake-a", "3"]),
+        (["c", "fake-c", ""], ["a", "fake-a2", "3"]),
+        (["c", "fake-c", ""], ["a", "fake-a", "5"]),
+        (["c", "fake-a", ""], ["b", "fake-b", "3"]),
+        (["a", "fake-a2", "3"], ["b", "fake-a", "3"]),
+        (["a", "fake-a", "5"], ["b", "fake-b", "3"]),
+    ] {
+        for (answer, want) in [('o', mine), ('t', file)] {
+            let case = format!("{answer}, {} and {}", mine[0], file[0]);
+            let (_dir, path, mut screen) = changed_on_both_sides(mine, file);
+            screen.save();
+            let asked = screen.conflict_ask.clone().unwrap_or_default();
+            for (i, key) in ["plex.server", "plex.token", "plex.music_section"].iter().enumerate() {
+                assert_eq!(asked.iter().any(|k| k == key), mine[i] != file[i], "{case}: {asked:?}");
+            }
+            press(&mut screen, answer);
+            assert_saved(&path, want, &case);
+            assert!(!screen.dirty());
+        }
+    }
+}
+
+#[test]
+fn the_same_new_server_on_both_sides_keeps_the_typed_token() {
+    let (_dir, path, mut screen) = changed_on_both_sides(["b", "fake-b", ""], ["b", "fake-a", "8"]);
+    save_then(&mut screen, 't');
+    assert_saved(&path, ["b", "fake-b", "8"], "t");
+}
+
+#[test]
+fn a_file_changed_back_while_asking_saves_nothing() {
+    let (_dir, path, mut screen) = changed_on_both_sides(["c", "fake-c", ""], ["b", "fake-b", "8"]);
+    screen.save();
+    let before = plex_text(["a", "fake-a", "3"]);
+    std::fs::write(&path, &before).unwrap();
+    press(&mut screen, 't');
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    assert!(screen.dirty() && screen.status_error, "{}", screen.status);
+}
+
+#[test]
+fn a_theme_never_gets_the_overrides_of_another() {
+    let _palette = theme::palette_test_lock();
+    for (answer, want) in [('o', ("nord", None)), ('t', ("gruvbox-dark", Some("#112233")))] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[theme]\nname = \"gruvbox-dark\"\n").unwrap();
+        let mut screen = ctx_for(path.clone(), Config::read(&path).unwrap());
+        assert!(screen.set(crate::inventory::find("theme.name").unwrap(), "nord"));
+        append(&path, "accent = \"#112233\"\n");
+        screen.save();
+        press(&mut screen, answer);
+        theme_tab::reset_palette(&mut screen);
+        let on_disk = Config::read(&path).unwrap().theme;
+        assert_eq!((on_disk.name.as_str(), on_disk.accent.as_deref()), want, "{answer}");
+    }
+}
+
+#[test]
+fn taking_the_files_override_takes_its_theme() {
+    let _palette = theme::palette_test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let file = |accent: &str| {
+        let text = format!("[theme]\nname = \"gruvbox-dark\"\naccent = \"{accent}\"\n");
+        std::fs::write(&path, text).unwrap();
+    };
+    file("#112233");
+    let mut screen = ctx_for(path.clone(), Config::read(&path).unwrap());
+    assert!(screen.set(crate::inventory::find("theme.name").unwrap(), "nord"));
+    file("#445566");
+    save_then(&mut screen, 't');
+    theme_tab::reset_palette(&mut screen);
+    let on_disk = Config::read(&path).unwrap().theme;
+    assert_eq!(
+        (on_disk.name.as_str(), on_disk.accent.as_deref()),
+        ("gruvbox-dark", Some("#445566"))
+    );
+}

@@ -300,6 +300,9 @@ fn another_server_drops_the_music_library() {
     screen.saved.plex.music_section = "7".into();
     screen.set(server, "http://one:32400");
     assert_eq!(screen.cfg.plex.music_section, "7");
+    screen.set(server, "");
+    screen.set(server, "http://one:32400");
+    assert_eq!(screen.cfg.plex.music_section, "7", "emptied and typed again");
 
     // An id set by hand before there was a server.
     screen.cfg.plex.server.clear();
