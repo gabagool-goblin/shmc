@@ -225,3 +225,22 @@ fn taking_the_files_override_takes_its_theme() {
         ("gruvbox-dark", Some("#445566"))
     );
 }
+
+#[test]
+fn keeping_your_values_writes_a_file_that_was_removed() {
+    let (_dir, path, mut screen) = screen_with_an_edit();
+    append(&path, "[ui]\nart_pct = 60\n");
+    screen.save();
+    std::fs::remove_file(&path).unwrap();
+    press(&mut screen, 'o');
+    assert_eq!(Config::read(&path).unwrap().ui.art_pct, 55);
+    assert!(!screen.dirty());
+}
+
+#[test]
+fn the_status_names_only_settings_that_were_saved() {
+    let (_dir, _path, mut screen) =
+        changed_on_both_sides(["c", "fake-a", "3"], ["a", "fake-a", "5"]);
+    save_then(&mut screen, 't');
+    assert!(!screen.status.contains("plex.server"), "{}", screen.status);
+}

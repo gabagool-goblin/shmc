@@ -102,7 +102,7 @@ impl Screen {
     fn ask_conflict(&mut self, conflicts: Vec<String>) {
         self.quit_ask = None;
         self.status = format!(
-            "also changed in the file: {}; o keeps yours, t takes the file's, Esc cancels",
+            "the file has other values for {}; o keeps yours, t takes the file's, Esc cancels",
             name_keys(&conflicts)
         );
         self.status_error = true;
@@ -147,8 +147,9 @@ impl Screen {
             self.status_error = true;
             return false;
         }
-        let later = self.saved.next_start_changes(&self.cfg);
+        let before = self.saved.clone();
         self.reload_from_file();
+        let later = before.next_start_changes(&self.cfg);
         self.status_error = false;
         let mut status = match backup {
             Some(Ok(_)) => {
@@ -206,9 +207,16 @@ impl Screen {
         match key.code {
             KeyCode::Char(answer @ ('o' | 't')) => {
                 self.conflict_ask = None;
-                let outside = Config::outside_changes(&self.path, &self.saved).unwrap_or_default();
+                let outside = Config::outside_changes(&self.path, &self.saved);
+                let readable = outside.is_ok();
+                let outside = outside.unwrap_or_default();
                 let now = self.conflicts(&outside);
-                if now.is_empty() {
+                if !readable && answer == 'o' {
+                    self.write(0, Conflicts::None);
+                } else if !readable {
+                    self.status = "config.toml cannot be read, so nothing was taken from it".into();
+                    self.status_error = true;
+                } else if now.is_empty() {
                     self.status = "config.toml changed again, so nothing was saved".into();
                     self.status_error = true;
                 } else if now != conflicts {
