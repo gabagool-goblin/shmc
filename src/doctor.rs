@@ -1,6 +1,6 @@
 //! `shmc config --check`: a [`Report`] the CLI and the Diagnostics tab both render.
 
-use crate::config::{plain_http_warning, token_label, Config};
+use crate::config::{plain_http_warning, shared_config_warning, token_label, Config};
 use crate::playback::cava;
 use crate::plex::sonic::Features;
 use crate::plex::PlexClient;
@@ -93,6 +93,9 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
     let mut b = Builder::default();
 
     b.setting(format!("path:   {}", config_path.display()));
+    if let Some(warning) = shared_config_warning(config_path) {
+        b.setting_warn(warning);
+    }
     b.setting(format!("plex.server: {}", crate::redact::shown_server(&cfg.plex.server)));
     if let Some(warning) = plain_http_warning(&cfg.plex.server) {
         b.setting_warn(warning);

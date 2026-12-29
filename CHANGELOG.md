@@ -76,6 +76,7 @@ All notable changes to shmc are documented here. The format follows
 - Saving a visualizer setting while paused no longer starts cava.
 - The message about a new release stays for at least 2 seconds, also while a key is held.
 - `shmc --version` names the right commit after a rebuild from source.
+- `shmc config --check` warns when other users can read the config file, which holds the Plex token.
 
 ## 0.5.1 — 2026-12-28
 

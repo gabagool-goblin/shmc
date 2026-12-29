@@ -168,6 +168,24 @@ fn check_fails_an_mpv_that_exits_with_an_error() {
 }
 
 #[test]
+fn check_warns_when_other_users_can_read_the_config() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    for (mode, warned) in [(0o644, true), (0o600, false)] {
+        let config = home.path().join("config.toml");
+        std::fs::write(&config, NOTHING_TO_START).unwrap();
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(mode)).unwrap();
+        let out = shmc(home.path(), NOTHING_TO_START)
+            .args(["--config", config.to_str().unwrap(), "config", "--check"])
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&out.stdout);
+        assert!(report.contains("plex server"), "{report}");
+        assert_eq!(report.contains("could read the Plex token"), warned, "{mode:o}: {report}");
+    }
+}
+
+#[test]
 fn cache_works_without_a_directory_for_the_logs() {
     let home = tempfile::tempdir().unwrap();
     // A file where each directory belongs, so neither can be made private.
