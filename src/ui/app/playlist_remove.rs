@@ -135,6 +135,9 @@ impl App {
         let kept = |t: &Track| !t.playlist_item_id.as_deref().is_some_and(|i| gone.contains(i));
         if let Some(cached) = self.playlists.preview_cache.get_mut(&id) {
             cached.retain(kept);
+            if cached.is_empty() {
+                self.playlists.preview_cache.remove(&id);
+            }
         }
         if open {
             let kept_row = self.highlighted_playlist_row();
@@ -151,6 +154,11 @@ impl App {
             p.updated_at = Some(now_secs());
         }
         self.reload_playlists_after_edit();
+        if open && self.playlists.tracks.items.is_empty() && self.playlists.tracks_total != Some(0)
+        {
+            // Only the previewed tracks are gone.
+            self.refresh_playlist_preview(&id);
+        }
         let can_undo = items.is_some();
         if let Some(items) = items {
             self.playlist_edit.undo = Some(Undo {

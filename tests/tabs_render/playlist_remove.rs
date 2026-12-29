@@ -315,3 +315,18 @@ async fn the_cursor_moved_during_a_reload_stays_where_it_is() {
     app.handle_msg(Msg::PlaylistItemsLoaded { rating_key: "p1".into(), tracks });
     assert_eq!(app.playlists.tracks.state.selected(), Some(5));
 }
+
+#[tokio::test]
+async fn removing_every_previewed_track_loads_the_rest() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 3);
+    app.playlists.tracks_total = Some(5);
+    keys(&mut app, "vjjd");
+    sent(&mut plex);
+    app.handle_msg(removed(&["i0", "i1", "i2"], None));
+    let asked = sent(&mut plex)
+        .into_iter()
+        .any(|c| matches!(c, PlexCmd::LoadPlaylistPreview { key, .. } if key == "p1"));
+    let screen = render(&mut app, 100, 30);
+    assert!(asked && !screen.contains("playlist is empty"), "{screen}");
+}

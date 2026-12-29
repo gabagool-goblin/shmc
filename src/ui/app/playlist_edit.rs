@@ -457,6 +457,8 @@ impl App {
     pub(super) fn refresh_playlist_preview(&mut self, id: &str) {
         self.playlists.preview_cache.remove(id);
         if self.playlists.tracks_for.as_deref() == Some(id) {
+            // A delayed preview of it is no longer due.
+            self.preview_epoch = self.preview_epoch.wrapping_add(1);
             self.load_playlist_preview(id.to_string());
         }
     }
