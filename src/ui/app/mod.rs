@@ -428,7 +428,7 @@ pub struct App {
     pub confirm_timeout_secs: u64,
     preview_epoch: u64,
     /// Not asked again while it stays highlighted.
-    preview_blocked: Option<String>,
+    pub(crate) preview_blocked: Option<String>,
     pub audio_cache: HashMap<String, AudioInfo>,
     /// The track mpv failed on, for `>` while stopped; inserts and removals clear it.
     pub failed_at: Option<usize>,
