@@ -3,11 +3,16 @@
 pub const PLACEHOLDER: &str = "<redacted>";
 
 const KEY: &str = "X-Plex-Token=";
+/// mpv logs its request headers at trace level.
+const HEADERS: [&str; 2] = ["X-Plex-Token:", "Authorization:"];
 
 pub fn redact_secrets(text: &str) -> String {
     let text = redact_after(text, KEY, |tail| {
         let end = tail.find(|c: char| matches!(c, '&' | '"' | '\'') || c.is_whitespace());
         Some(end.unwrap_or(tail.len()))
+    });
+    let text = HEADERS.iter().fold(text, |text, header| {
+        redact_after(&text, header, |tail| Some(tail.find(['\r', '\n']).unwrap_or(tail.len())))
     });
     // An apostrophe can be part of the password: `Url` does not encode it.
     redact_after(&text, "://", |tail| {
@@ -27,11 +32,14 @@ pub fn shown_server(server: &str) -> String {
     }
 }
 
-/// `secret` is the length of the secret at the start of what follows each `mark`.
+/// `secret` is the length of the secret at the start of what follows each `mark`, in any case.
 fn redact_after(text: &str, mark: &str, secret: impl Fn(&str) -> Option<usize>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(mark) {
+    let find = |text: &str| {
+        text.as_bytes().windows(mark.len()).position(|w| w.eq_ignore_ascii_case(mark.as_bytes()))
+    };
+    while let Some(at) = find(rest) {
         let (before, tail) = rest.split_at(at + mark.len());
         out.push_str(before);
         rest = tail;
@@ -118,6 +126,24 @@ mod tests {
         assert_eq!(redact_secrets("GET http://me:pa'ss@plex/x"), "GET http://<redacted>@plex/x");
         for text in ["http://host:32400", "http://host/a@b", "see http://host for a@b"] {
             assert_eq!(redact_secrets(text), text);
+        }
+    }
+
+    #[test]
+    fn redacts_the_headers_that_carry_a_login() {
+        for (input, want) in [
+            (
+                "[ffmpeg] Authorization: Basic bWU6cHc=\r\nHost: plex\n",
+                "[ffmpeg] Authorization:<redacted>\r\nHost: plex\n",
+            ),
+            ("proxy-authorization: Basic bWU6cHc=", "proxy-authorization:<redacted>"),
+            ("x-plex-token: abc123", "x-plex-token:<redacted>"),
+            (
+                "GET http://plex/x?x-plex-token=abc&a=1",
+                "GET http://plex/x?x-plex-token=<redacted>&a=1",
+            ),
+        ] {
+            assert_eq!(redact_secrets(input), want);
         }
     }
 
