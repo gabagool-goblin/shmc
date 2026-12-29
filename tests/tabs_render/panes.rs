@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::buffer_of;
 use shmc::ui::app::BrowserCol;
 use shmc::ui::theme as palette;
 
@@ -162,6 +163,23 @@ async fn cover_and_length_go_when_playback_ends() {
     app.stopped = false;
     terminal.draw(|f| views::draw(f, &mut app)).unwrap();
     assert!(app.art.shown_rect.is_some(), "the cover comes back with the track");
+}
+
+#[tokio::test]
+async fn solid_progress_bar_takes_a_themes_background() {
+    let mut app = new_app().await;
+    app.queue.items = vec![track(0)];
+    app.current = Some(0);
+    app.stopped = false;
+    app.position = 100.0;
+    app.duration = 200.0;
+    let mut look = palette::Look::DEFAULT;
+    let patch = "bg = \"#ffff55\"".parse::<toml::Table>().unwrap();
+    look.styles.set(palette::Element::ProgressFill, palette::StylePatch::parse(&patch).0);
+    let _look = crate::theme::LookGuard::set(look);
+    let buf = buffer_of(&mut app, 80, 30);
+    let want = Color::Rgb(0xff, 0xff, 0x55);
+    assert!((4..60).any(|x| buf.cell((x, 28)).unwrap().bg == want));
 }
 
 #[tokio::test]
