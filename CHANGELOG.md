@@ -58,6 +58,7 @@ All notable changes to shmc are documented here. The format follows
 - Only the pane with the focus shows the bright cursor.
 - Every column of the tracks selected with `v` is readable.
 - The Playlists tab says when playlists are loading, could not be loaded or are empty.
+- Removing every track shown from a long playlist loads the ones after them.
 - Leaving the Playlists tab right after highlighting a playlist no longer leaves its preview empty.
 - A theme's `bg` for `progress_fill` and `progress_track` colours a solid progress bar.
 - Long radio names use the free space above the queue before they are shortened.

@@ -200,3 +200,24 @@ async fn a_preview_left_before_its_delay_is_asked_for_on_return() {
         .any(|c| matches!(c, PlexCmd::LoadPlaylistPreview { key, .. } if key == "p1"));
     assert!(asked, "{}", render(&mut app, 100, 30));
 }
+
+#[tokio::test]
+async fn a_preview_loaded_early_stays_open_after_its_delay() {
+    let (mut app, _plex) = new_app_with_plex().await;
+    app.playlists.list.items =
+        (0..3).map(|i| listed_playlist(&format!("p{i}"), &format!("List {i}"), 3)).collect();
+    app.playlists.list.state.select(Some(0));
+    app.playlists.requested_at = Some(std::time::Instant::now());
+    app.tab = Tab::Playlists;
+    app.ui.preview_debounce_ms = 60_000;
+    app.handle_msg(key('j'));
+    let list = app.playlists.list.items.clone();
+    let epoch = app.playlists.list_epoch;
+    app.handle_msg(Msg::PlaylistsLoaded { epoch, result: Ok(list) });
+    let tracks = (0..3).map(track).collect();
+    app.handle_msg(Msg::PlaylistItemsLoaded { rating_key: "p1".into(), tracks });
+    app.handle_msg(key('l'));
+    assert_eq!(app.playlists.focus, PlaylistsCol::Items);
+    app.handle_msg(Msg::PreviewPlaylist { key: "p1".into(), epoch: 1 });
+    assert_eq!(app.playlists.tracks_for.as_deref(), Some("p1"));
+}
