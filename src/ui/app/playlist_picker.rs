@@ -160,6 +160,13 @@ impl App {
         }
     }
 
+    /// The first playlists arrived while the picker had only its `New playlist` row.
+    pub(super) fn picker_first_list(&mut self) {
+        if self.playlist_edit.picker.as_ref().is_some_and(|p| !p.naming) {
+            self.picker_reset_cursor();
+        }
+    }
+
     fn picker_reset_cursor(&mut self) {
         let text = self.playlist_edit.picker.as_ref().map(|p| p.text.clone()).unwrap_or_default();
         let first = self.first_row(&text);
@@ -193,7 +200,9 @@ impl App {
         let (naming, cursor, text) = (p.naming, p.cursor, p.text.clone());
         let name = text.trim().to_string();
         if naming || cursor == 0 {
-            if !name.is_empty() {
+            if !naming && self.playlists.loading && self.playlists.list.items.is_empty() {
+                self.transient_err("still loading the playlists".into());
+            } else if !name.is_empty() {
                 self.picker_finish(|app, keys| app.create_playlist(name, keys));
             } else if naming {
                 self.transient_err("type a name".into());

@@ -131,11 +131,15 @@ impl App {
         };
         let kept = self.playlists.list.keep(|p| &p.rating_key);
         let picked = self.picked_playlist();
+        let first_list = self.playlists.list.items.is_empty();
         self.playlists.list.items = list;
         self.playlists.preview_cache.clear();
         self.refilter(ListRef::PlList);
         self.playlists.list.settle(kept, |p| &p.rating_key);
         self.repick_playlist(picked);
+        if first_list {
+            self.picker_first_list();
+        }
         let Some(open) = self.playlists.tracks_for.clone() else { return };
         if let Some(p) = self.playlists.list.items.iter().find(|p| p.rating_key == open) {
             self.playlists.tracks_total = p.item_count.map(|n| n as usize);
