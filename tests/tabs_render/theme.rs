@@ -274,6 +274,37 @@ async fn progress_glyphs_only_when_theme_sets_them() {
     assert_eq!(at(filled[0]).bg, Color::Reset, "a glyph is drawn in the foreground");
 }
 
+/// On a solid bar a style's `bg` colours the caps and head too, as glyphs.
+#[tokio::test]
+async fn progress_caps_and_head_match_a_bar_coloured_by_bg() {
+    let mut app = new_app().await;
+    queue_app_with_art(&mut app, false);
+    app.stopped = false;
+    app.paused = false;
+    app.position = 100.0;
+    app.duration = 200.0;
+    let (fill, track) = (Color::Rgb(0xff, 0xff, 0x55), Color::Rgb(0x55, 0x55, 0x55));
+    let cases = [
+        ("rounded", "\u{e0b6}", fill, Color::Reset),
+        ("rounded", "\u{e0b4}", track, Color::Reset),
+        ("angled", "\u{e0b0}", fill, track),
+    ];
+    for (bar, glyph, fg, bg) in cases {
+        let mut look = with_symbols(&[("progress_bar", bar)]);
+        for (element, color) in
+            [(theme::Element::ProgressFill, "#ffff55"), (theme::Element::ProgressTrack, "#555555")]
+        {
+            let patch = format!("bg = \"{color}\"").parse::<toml::Table>().unwrap();
+            look.styles.set(element, theme::StylePatch::parse(&patch).0);
+        }
+        let _look = LookGuard::set(look);
+        let buf = buffer_of(&mut app, 80, 30);
+        let cell = (0..80).map(|x| buf.cell((x, 28)).unwrap()).find(|c| c.symbol() == glyph);
+        let cell = cell.unwrap_or_else(|| panic!("{bar}: no {glyph}"));
+        assert_eq!((cell.fg, cell.bg), (fg, bg), "{bar} {glyph}");
+    }
+}
+
 /// Caps take cells and colour from the bar; a head over a solid track has it as background.
 #[tokio::test]
 async fn progress_caps_and_head_take_theme_colours() {

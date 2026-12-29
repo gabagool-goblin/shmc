@@ -248,11 +248,18 @@ fn draw_progress(f: &mut Frame, app: &App, inner: Rect) {
     // Background-coloured cells: `░` renders dotted in some fonts.
     let fill_style = theme::progress_fill();
     let track_style = theme::progress_track(symbols.progress_empty.is_none());
-    let solid_bg =
-        |style: Style| Style::default().bg(style.fg.unwrap_or(ratatui::style::Color::Reset));
+    let solid = |s: Style| s.bg.or(s.fg).unwrap_or(ratatui::style::Color::Reset);
+    let solid_bg = |s: Style| Style::default().bg(solid(s));
+    // A cap or head beside a solid part is a glyph in that part's colour.
+    let edge = |part: Option<char>, s: Style| match part {
+        Some(_) => s,
+        None => Style { fg: Some(solid(s)), bg: None, ..s },
+    };
+    let fill_edge = edge(symbols.progress_filled, fill_style);
+    let track_edge = edge(symbols.progress_empty, track_style);
     let mut spans = Vec::with_capacity(5);
     if let Some(c) = cap_start {
-        let style = if filled > 0 { fill_style } else { track_style };
+        let style = if filled > 0 { fill_edge } else { track_edge };
         spans.push(Span::styled(c.to_string(), style));
     }
     if symbols.progress_filled.is_none()
@@ -281,8 +288,8 @@ fn draw_progress(f: &mut Frame, app: &App, inner: Rect) {
         if let (Some(head), true) = (symbols.progress_head, filled > 0) {
             // The head's background is the solid track's, so a triangle's empty half joins it.
             let style = match symbols.progress_empty {
-                None => solid_bg(track_style).patch(fill_style),
-                Some(_) => fill_style,
+                None => fill_edge.bg(solid(track_style)),
+                Some(_) => fill_edge,
             };
             spans.push(Span::styled(head.to_string(), style));
         }
@@ -291,7 +298,7 @@ fn draw_progress(f: &mut Frame, app: &App, inner: Rect) {
         }
     }
     if let Some(c) = cap_end {
-        let style = if filled >= bar_w { fill_style } else { track_style };
+        let style = if filled >= bar_w { fill_edge } else { track_edge };
         spans.push(Span::styled(c.to_string(), style));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), cols[2]);
