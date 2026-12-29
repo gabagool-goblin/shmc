@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// A socket path has room for about 100 bytes, and macOS's own temp directory uses half.
@@ -191,6 +191,11 @@ impl Drop for Player {
     }
 }
 
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
 const NO_CAVA: &str = "[cava]\nenabled = false\n";
 
 #[test]
@@ -212,6 +217,37 @@ fn a_signal_sets_the_exit_status_when_the_terminal_is_gone() {
     player.screen = None;
     player.signal(libc::SIGHUP);
     assert_eq!(player.end(), (Some(128 + libc::SIGHUP), String::new()));
+}
+
+#[test]
+fn a_cava_that_is_still_starting_ends_with_the_player() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = short_dir();
+    let pid_file = home.path().join("cava.pid");
+    let cava = home.path().join("cava");
+    std::fs::write(
+        &cava,
+        format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pid_file.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&cava, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = format!("[cava]\nenabled = true\npath = \"{}\"\n", cava.display());
+    let mut player = Player::start(home.path(), &config);
+    player.press("\r");
+    let mut pid = None;
+    player.wait_until("cava", |p| {
+        p.read_screen();
+        pid = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse().ok());
+        pid.is_some()
+    });
+    player.signal(libc::SIGTERM);
+    assert_eq!(player.end().0, Some(128 + libc::SIGTERM));
+    std::thread::sleep(Duration::from_millis(100));
+    let left = alive(pid.unwrap());
+    if left {
+        let _ = Command::new("kill").arg(pid.unwrap().to_string()).status();
+    }
+    assert!(!left, "cava outlived the player");
 }
 
 #[test]

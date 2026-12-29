@@ -5,9 +5,11 @@ use anyhow::{Context, Result};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::Notify;
 use tracing::{info, warn};
 
 /// Bars per frame requested from cava; the UI downsamples them to fit.
@@ -73,7 +75,6 @@ pub enum CavaCmd {
     /// Release the tap after `cava.pause_grace_secs`.
     Pause,
     Stop,
-    Shutdown,
     /// Used from the next start; a running cava restarts when they differ.
     Configure(Box<CavaConfig>),
 }
@@ -95,6 +96,7 @@ impl CavaEvent {
 #[derive(Clone)]
 pub struct CavaControl {
     tx: UnboundedSender<CavaCmd>,
+    quit: Arc<Notify>,
 }
 
 impl CavaControl {
@@ -107,8 +109,10 @@ impl CavaControl {
     pub fn stop(&self) {
         let _ = self.tx.send(CavaCmd::Stop);
     }
-    pub fn shutdown(&self) {
-        let _ = self.tx.send(CavaCmd::Shutdown);
+    /// Returns once cava is gone, even one that was still starting.
+    pub async fn shutdown(&self) {
+        self.quit.notify_one();
+        self.tx.closed().await;
     }
     pub fn configure(&self, cfg: CavaConfig) {
         let _ = self.tx.send(CavaCmd::Configure(Box::new(cfg)));
@@ -119,32 +123,47 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
     let (cmd_tx, mut cmd_rx) = unbounded_channel::<CavaCmd>();
     let (ev_tx, ev_rx) = unbounded_channel::<CavaEvent>();
 
-    tokio::spawn(async move {
+    let quit = Arc::new(Notify::new());
+    let quitting = quit.clone();
+    let work = async move {
         let mut child: Option<CavaHandle> = None;
         let mut frames: Option<UnboundedReceiver<Vec<u8>>> = None;
         let mut stop_at: Option<tokio::time::Instant> = None;
         let mut started_with: Option<InputMode> = None;
+        // Still true after cava failed, so corrected settings start it again.
+        let mut playing = false;
 
         loop {
             if frames.is_none() {
-                match cmd_rx.recv().await {
+                let start = match cmd_rx.recv().await {
                     Some(CavaCmd::Play) => {
-                        stop_at = None;
-                        match spawn_preferring(&cfg, started_with.as_ref()).await {
-                            Ok((c, rx, mode)) => {
-                                started_with = Some(mode);
-                                child = Some(c);
-                                frames = Some(rx);
-                                let _ = ev_tx.send(CavaEvent::Started);
-                            }
-                            Err(e) => {
-                                let _ = ev_tx.send(CavaEvent::Stopped(one_line(&e)));
-                            }
+                        playing = true;
+                        true
+                    }
+                    Some(CavaCmd::Pause | CavaCmd::Stop) => {
+                        playing = false;
+                        false
+                    }
+                    Some(CavaCmd::Configure(new)) => {
+                        let changed = *new != cfg;
+                        cfg = *new;
+                        playing && changed
+                    }
+                    None => break,
+                };
+                if start {
+                    stop_at = None;
+                    match spawn_preferring(&cfg, started_with.as_ref()).await {
+                        Ok((c, rx, mode)) => {
+                            started_with = Some(mode);
+                            child = Some(c);
+                            frames = Some(rx);
+                            let _ = ev_tx.send(CavaEvent::Started);
+                        }
+                        Err(e) => {
+                            let _ = ev_tx.send(CavaEvent::Stopped(one_line(&e)));
                         }
                     }
-                    Some(CavaCmd::Pause | CavaCmd::Stop) => {}
-                    Some(CavaCmd::Configure(new)) => cfg = *new,
-                    Some(CavaCmd::Shutdown) | None => break,
                 }
                 continue;
             }
@@ -154,8 +173,12 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
             let mut quit = false;
             tokio::select! {
                 cmd = cmd_rx.recv() => match cmd {
-                    Some(CavaCmd::Play) => stop_at = None,
+                    Some(CavaCmd::Play) => {
+                        playing = true;
+                        stop_at = None;
+                    }
                     Some(CavaCmd::Pause) => {
+                        playing = false;
                         let grace = std::time::Duration::from_secs(cfg.pause_grace_secs);
                         stop_at = Some(tokio::time::Instant::now() + grace);
                     }
@@ -180,6 +203,7 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
                         }
                     }
                     Some(CavaCmd::Stop) => {
+                        playing = false;
                         keep = false;
                         stop_at = None;
                         if let Some(c) = child.take() {
@@ -187,7 +211,7 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
                         }
                         let _ = ev_tx.send(CavaEvent::blank());
                     }
-                    Some(CavaCmd::Shutdown) | None => {
+                    None => {
                         keep = false;
                         quit = true;
                         stop_at = None;
@@ -225,9 +249,16 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
                 break;
             }
         }
+    };
+    // Dropping the work kills its cava.
+    tokio::spawn(async move {
+        tokio::select! {
+            () = work => {}
+            () = quitting.notified() => {}
+        }
     });
 
-    (CavaControl { tx: cmd_tx }, ev_rx)
+    (CavaControl { tx: cmd_tx, quit }, ev_rx)
 }
 
 async fn sleep_until(at: Option<tokio::time::Instant>) {
@@ -678,7 +709,53 @@ noise_reduction = 77
         while next_frame(&mut events).await != b.as_bytes() {
             assert!(tokio::time::Instant::now() < deadline, "still the old settings");
         }
-        control.shutdown();
+        control.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_ends_a_cava_that_is_still_starting() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pid_file = dir.path().join("pid");
+        let script = format!("echo $$ > '{}'\nexec sleep 30", pid_file.display());
+        let (control, _events) = controller(fake_cava(dir.path(), &script));
+        control.play();
+        let pid = loop {
+            let text = std::fs::read_to_string(&pid_file).unwrap_or_default();
+            if let Ok(pid) = text.trim().parse() {
+                break pid;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        };
+        control.shutdown().await;
+        // The killed process stays until the runtime reaps it.
+        for _ in 0..50 {
+            if !process_alive(pid) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("cava is still running");
+    }
+
+    #[tokio::test]
+    async fn corrected_settings_start_a_cava_that_failed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = format!("while true; do printf '{}'; sleep 0.01; done", "x".repeat(BARS));
+        let good = fake_cava(dir.path(), &script);
+        let (control, mut events) =
+            controller(CavaConfig { path: "/missing".into(), ..good.clone() });
+        control.play();
+        assert!(matches!(events.recv().await, Some(CavaEvent::Stopped(_))));
+
+        control.configure(good.clone());
+        assert_eq!(next_frame(&mut events).await, [b'x'; BARS]);
+        control.stop();
+        control.configure(CavaConfig { framerate: 50, ..good });
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, CavaEvent::Started), "started while stopped");
+        }
+        control.shutdown().await;
     }
 
     #[cfg(unix)]
@@ -705,7 +782,7 @@ noise_reduction = 77
             assert!(tokio::time::Instant::now() < deadline, "still the old settings");
         }
         assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 2);
-        control.shutdown();
+        control.shutdown().await;
     }
 
     #[cfg(unix)]
@@ -738,7 +815,7 @@ noise_reduction = 77
                 _ => panic!("no restart"),
             }
         }
-        control.shutdown();
+        control.shutdown().await;
 
         let tries = std::fs::read_to_string(&tries).expect("tries");
         let tries: Vec<&str> = tries.lines().collect();
@@ -827,7 +904,7 @@ noise_reduction = 77
                 }
             }
             assert_eq!(last, [0; BARS]);
-            control.shutdown();
+            control.shutdown().await;
         }
     }
 
@@ -865,6 +942,6 @@ noise_reduction = 77
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         assert!(events.try_recv().is_err(), "frames continued after Stop");
 
-        control.shutdown();
+        control.shutdown().await;
     }
 }
