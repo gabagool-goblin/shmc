@@ -283,3 +283,27 @@ fn login_in_the_server_address_shows_only_in_its_field() {
     enter(&mut screen);
     assert_eq!(screen.cfg.plex.server, format!("{SERVER}/plex"));
 }
+
+#[test]
+fn another_server_drops_the_music_library() {
+    let server = crate::inventory::find("plex.server").unwrap();
+    let mut screen = ctx();
+    screen.cfg.plex.server = "http://one:32400".into();
+    screen.cfg.plex.music_section = "7".into();
+    screen.set(server, "http://one:32400/");
+    assert_eq!(screen.cfg.plex.music_section, "7", "the same server");
+    screen.set(server, "http://two:32400");
+    assert_eq!(screen.cfg.plex.music_section, "");
+
+    // A typo put right gets it back.
+    screen.saved.plex.server = "http://one:32400".into();
+    screen.saved.plex.music_section = "7".into();
+    screen.set(server, "http://one:32400");
+    assert_eq!(screen.cfg.plex.music_section, "7");
+
+    // An id set by hand before there was a server.
+    screen.cfg.plex.server.clear();
+    screen.saved = screen.cfg.clone();
+    screen.set(server, "http://two:32400");
+    assert_eq!(screen.cfg.plex.music_section, "7");
+}

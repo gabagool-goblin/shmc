@@ -15,6 +15,7 @@ mod questions;
 
 pub(crate) use keys::{backup_config, get_by_key, set_by_key};
 use prompt::{ask_server, confirm, prompt, prompt_secret};
+pub(crate) use questions::same_server;
 
 pub fn can_prompt() -> bool {
     io::stdin().is_terminal() && io::stdout().is_terminal()
