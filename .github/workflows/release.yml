@@ -98,6 +98,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag="$GITHUB_REF_NAME"
-          gh release view "$tag" >/dev/null 2>&1 ||
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [ "$draft" = false ]; then
+            echo "$tag is already published; its files stay as they are" >&2
+            exit 1
+          fi
+          [ "$draft" = true ] ||
             gh release create "$tag" --draft --verify-tag --title "$tag" --notes "Notes to come."
           gh release upload "$tag" shmc-*.tar.gz SHA256SUMS --clobber
