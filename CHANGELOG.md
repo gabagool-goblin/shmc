@@ -27,6 +27,20 @@ All notable changes to shmc are documented here. The format follows
 - `shmc update` removes the folder an interrupted update left behind.
 - Logs are never written to a directory that other users can open.
 - The installer installs to a relative directory, follows `--version` inside a checkout, works with a custom Cargo target directory and says when a download failed.
+- Closing the terminal window saves the latest queue changes.
+- Queue changes made while nothing plays are saved within 30 seconds, not on the next key press.
+- Quitting right after playback starts no longer leaves cava running.
+- Music stops as soon as shmc quits, even while it waits for Plex to confirm a change.
+- shmc can be stopped with a signal while the terminal takes no output.
+- The visualizer comes back once a wrong cava setting is corrected.
+- Playlist editing no longer turns off after another setting is saved when the config directory is read-only.
+- A cover larger than `album_art.cache_mb` no longer empties the cover cache.
+- A login in the server address no longer shows up in mpv's log at trace level.
+- Private files are refused in a directory that other users can open, also when the filesystem ignores permissions.
+- A log that cannot be written no longer prints over the player.
+- A config file that cannot be reached is reported, not treated as missing.
+- `--config` refuses an empty name or an option, and accepts file names that are not valid text.
+- `shmc --help`, `--version` and `cache` can be cut short by a pipe, and the player refuses to start when its output is not a terminal.
 
 ## 0.5.1 — 2026-12-28
 
