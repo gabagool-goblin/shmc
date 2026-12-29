@@ -47,7 +47,7 @@ pub(super) fn choose_library(
     Ok(())
 }
 
-fn same_server(a: &str, b: &str) -> bool {
+pub(crate) fn same_server(a: &str, b: &str) -> bool {
     let parts = |s: &str| {
         let url = url::Url::parse(s.trim()).ok()?;
         Some((url.origin(), url.path().trim_end_matches('/').to_string()))

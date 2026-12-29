@@ -462,8 +462,29 @@ impl Screen {
         self.apply(setting, value)
     }
 
+    /// A library id only means something on the server it came from. Returns the note
+    /// for the status.
+    fn follow_server(&mut self, old: &str) -> String {
+        use crate::setup::same_server;
+        let (new, saved) = (&self.cfg.plex.server, &self.saved.plex);
+        if old.is_empty() || same_server(old, new) {
+            return String::new();
+        }
+        let had_one = !self.cfg.plex.music_section.is_empty();
+        self.cfg.plex.music_section = if same_server(&saved.server, new) {
+            saved.music_section.clone()
+        } else {
+            String::new()
+        };
+        if had_one && self.cfg.plex.music_section.is_empty() {
+            return "; plex.music_section cleared, it was for another server".into();
+        }
+        String::new()
+    }
+
     fn apply(&mut self, setting: &Setting, value: toml::Value) -> bool {
         let old_name = self.cfg.theme.name.clone();
+        let old_server = self.cfg.plex.server.clone();
         match crate::setup::set_by_key(&mut self.cfg, setting.key, value) {
             Ok(()) => {
                 // Overrides made on the old theme do not follow a new one.
@@ -471,6 +492,10 @@ impl Screen {
                 if setting.key == "theme.name" && self.cfg.theme.name != old_name {
                     cleared = self.cfg.theme.override_count();
                     self.cfg.theme.clear_overrides();
+                }
+                let mut dropped = String::new();
+                if setting.key == "plex.server" {
+                    dropped = self.follow_server(&old_server);
                 }
                 self.status = format!("{} = {}", setting.key, self.value(setting));
                 // The value is kept; say why a dimmed row has no effect.
@@ -482,6 +507,7 @@ impl Screen {
                     let s = if cleared == 1 { "" } else { "s" };
                     self.status.push_str(&format!("; {cleared} override{s} cleared"));
                 }
+                self.status.push_str(&dropped);
                 self.status_error = false;
                 if setting.key.starts_with("theme.") || setting.key == "ui.icons" {
                     self.apply_theme();
