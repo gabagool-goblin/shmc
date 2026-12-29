@@ -288,7 +288,9 @@ pub(crate) fn draw_header_block(
         }
     }
 
-    let vol = volume_spans(info.volume, info.volume_display);
+    let mut volumes = volume_forms(info);
+    let fits = volumes.iter().position(|v| spans_width(v) <= right.width);
+    let vol = volumes.swap_remove(fits.unwrap_or(volumes.len() - 1));
     f.render_widget(Paragraph::new(Line::from(vol)).alignment(Alignment::Right), right);
 
     if has_row2 {
@@ -318,8 +320,17 @@ pub(crate) fn draw_header_block(
         f.render_widget(Paragraph::new(credit).alignment(Alignment::Center), center2);
 
         let mut icon_spans: Vec<Span> = Vec::new();
-        if let Some(label) = &info.sleep {
-            icon_spans.push(Span::styled(label.clone(), theme::secondary()));
+        let narrowest: usize = mode_flag_labels(info.mode_words, info.ascii, 0)
+            .iter()
+            .map(|l| theme::str_width(l) + 1)
+            .sum();
+        let sleep = info.sleep.as_deref().and_then(|full| {
+            let short = full.strip_prefix("sleep ").unwrap_or(full);
+            let fits = |s: &&str| theme::str_width(s) + narrowest <= right2.width as usize;
+            [full, short].into_iter().find(fits)
+        });
+        if let Some(label) = sleep {
+            icon_spans.push(Span::styled(label.to_string(), theme::secondary()));
             icon_spans.push(Span::raw(" "));
         }
         // The words step down to what the sleep label leaves.
@@ -345,7 +356,7 @@ pub(super) fn tab_name(t: Tab) -> &'static str {
     }
 }
 
-/// Names padded by a space, or unpadded when that does not fit.
+/// Names padded by a space, or unpadded when that does not fit, then the others cut short.
 fn tab_spans(names: &[&str], active: usize, width: u16) -> Vec<Span<'static>> {
     let style = |i: usize| if i == active { theme::tab_active() } else { theme::tab_inactive() };
     let padded: usize = names.iter().map(|n| theme::str_width(n) + 2).sum();
@@ -356,14 +367,20 @@ fn tab_spans(names: &[&str], active: usize, width: u16) -> Vec<Span<'static>> {
             .map(|(i, name)| Span::styled(format!(" {name} "), style(i)))
             .collect();
     }
-    let mut spans = Vec::with_capacity(names.len() * 2);
-    for (i, name) in names.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::raw(" "));
+    let longest = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+    let unpadded = |cap: usize| {
+        let mut spans = Vec::with_capacity(names.len() * 2);
+        for (i, name) in names.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw(" "));
+            }
+            let keep = if i == active { usize::MAX } else { cap };
+            spans.push(Span::styled(name.chars().take(keep).collect::<String>(), style(i)));
         }
-        spans.push(Span::styled((*name).to_string(), style(i)));
-    }
-    spans
+        spans
+    };
+    let fitting = (1..=longest).rev().map(unpadded).find(|spans| spans_width(spans) <= width);
+    fitting.unwrap_or_else(|| vec![Span::styled(names[active].to_string(), style(active))])
 }
 
 /// The config screen's tab bar: always boxed, whatever `theme.borders` says.
@@ -404,8 +421,12 @@ fn flag_label_forms(words: bool, ascii: bool) -> Vec<[&'static str; 4]> {
     }
 }
 
-/// Widest first: the flags shorten, then the volume drops its meter, then its label.
-fn compact_right_forms(info: &HeaderInfo) -> Vec<(Vec<Span<'static>>, u16)> {
+fn spans_width(spans: &[Span]) -> u16 {
+    spans.iter().map(|s| theme::str_width(&s.content)).sum::<usize>() as u16
+}
+
+/// Widest first: without the meter, then without the label.
+fn volume_forms(info: &HeaderInfo) -> Vec<Vec<Span<'static>>> {
     let mut volumes = vec![volume_spans(info.volume, info.volume_display)];
     if info.volume_display != VolumeDisplay::Percent {
         volumes.push(volume_spans(info.volume, VolumeDisplay::Percent));
@@ -414,14 +435,19 @@ fn compact_right_forms(info: &HeaderInfo) -> Vec<(Vec<Span<'static>>, u16)> {
         format!("{}%", info.volume.round() as i32),
         theme::accent().add_modifier(Modifier::BOLD),
     )]);
+    volumes
+}
+
+/// Widest first: the flags shorten, then the volume does.
+fn compact_right_forms(info: &HeaderInfo) -> Vec<(Vec<Span<'static>>, u16)> {
     let labels = flag_label_forms(info.mode_words, info.ascii);
     let mut forms = Vec::new();
-    for volume in volumes {
+    for volume in volume_forms(info) {
         for l in &labels {
             let mut spans = volume.clone();
             spans.push(Span::raw("  "));
             spans.extend(mode_flag_spans(*l, info.flags));
-            let width = spans.iter().map(|s| theme::str_width(&s.content)).sum::<usize>() as u16;
+            let width = spans_width(&spans);
             forms.push((spans, width));
         }
     }
@@ -442,7 +468,7 @@ pub(crate) fn draw_tab_row(
         return;
     }
     let tabs = tab_spans(names, active, inner.width);
-    let tabs_w = tabs.iter().map(|s| theme::str_width(&s.content)).sum::<usize>() as u16;
+    let tabs_w = spans_width(&tabs);
     let sleep_w = info.sleep.as_deref().map_or(0, |s| theme::str_width(s) as u16 + 1);
 
     let forms = compact_right_forms(info);
