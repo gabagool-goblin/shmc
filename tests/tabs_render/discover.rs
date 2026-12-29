@@ -912,3 +912,18 @@ async fn enter_on_a_loaded_library_row_moves_to_its_list() {
     app.handle_msg(enter());
     assert_eq!(app.discover.focus, DiscoverCol::Right);
 }
+
+#[tokio::test]
+async fn the_shelf_cursor_is_soft_until_the_shelf_has_focus() {
+    let (mut app, _plex) = on_shelves().await;
+    for (focus, want) in [
+        (DiscoverCol::Sections, shmc::ui::theme::current_unfocused()),
+        (DiscoverCol::Right, shmc::ui::theme::current()),
+    ] {
+        app.discover.focus = focus;
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|f| views::draw(f, &mut app)).unwrap();
+        let at = locate(&terminal, "Evening Satellite").expect("the first album");
+        assert_eq!(terminal.backend().buffer().cell(at).unwrap().bg, want.bg.unwrap(), "{focus:?}");
+    }
+}

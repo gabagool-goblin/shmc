@@ -1,4 +1,4 @@
-use super::tables::{build_track_rows, table_frame, QueueCols};
+use super::tables::{build_track_rows, mark_selected, table_frame, QueueCols};
 use super::tabs::draw_list_label;
 use super::visualizer::draw_visualizer;
 use super::widgets::{clean, indicator_text, no_matches, placeholder, placeholder_box};
@@ -418,7 +418,6 @@ fn draw_queue_table(f: &mut Frame, app: &mut App, area: Rect) {
         visible,
         total,
         current_key.as_deref(),
-        app.visual_range(),
         |t, _, base, playing| {
             let rating = app.rating_text(&t.rating_key, t.user_rating);
             qc.cells(t, base, playing, &frame.col_w, needle, rating.as_deref())
@@ -432,6 +431,7 @@ fn draw_queue_table(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let table = Table::new(rows, col_w).column_spacing(1).row_highlight_style(theme::current());
     f.render_stateful_widget(table, frame.rows, &mut state);
+    mark_selected(f, frame.rows, app.visual_range(), cursor, offset);
     if let Some(bar) = frame.bar {
         render_scrollbar(f, bar, total, offset, visible);
     }

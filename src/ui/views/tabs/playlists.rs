@@ -4,8 +4,8 @@ use crate::ui::scroll::ScrollId;
 use crate::ui::scrollbar::render_scrollbar;
 use crate::ui::theme;
 use crate::ui::views::tables::{
-    build_track_rows, len_col_width, plain_track_cells, table_frame, track_cols, track_headers,
-    track_number_width, TrackCols, TRACK_LEGACY,
+    build_track_rows, len_col_width, mark_selected, plain_track_cells, table_frame, track_cols,
+    track_headers, track_number_width, TrackCols, TRACK_LEGACY,
 };
 use crate::ui::views::widgets::{
     begin_list, build_range, clean, hl, indicator_text, no_matches, placeholder, render_bar,
@@ -138,7 +138,6 @@ pub(in crate::ui::views) fn draw_playlists_tab(f: &mut Frame, app: &mut App, are
         visible,
         total,
         cur_key.as_deref(),
-        app.visual_range(),
         |t, real, base, playing| {
             let rating = app.rating_text(&t.rating_key, t.user_rating);
             plain_track_cells(
@@ -159,8 +158,11 @@ pub(in crate::ui::views) fn draw_playlists_tab(f: &mut Frame, app: &mut App, are
     if let Some(c) = cursor {
         state.select(Some(c.saturating_sub(offset).min(rows.len().saturating_sub(1))));
     }
-    let table = Table::new(rows, col_w).column_spacing(1).row_highlight_style(theme::current());
+    let table = Table::new(rows, col_w)
+        .column_spacing(1)
+        .row_highlight_style(hl(app.playlists.focus == PlaylistsCol::Items));
     f.render_stateful_widget(table, frame.rows, &mut state);
+    mark_selected(f, frame.rows, app.visual_range(), cursor, offset);
     if let Some(bar) = frame.bar {
         render_scrollbar(f, bar, total, offset, visible);
     }

@@ -6,7 +6,8 @@ use crate::ui::scrollbar::render_scrollbar;
 use crate::ui::theme;
 use crate::ui::views::draw_block;
 use crate::ui::views::tables::{
-    len_col_width, table_frame, HeaderSpec, TrackCols, SEARCH_HIT_COLS, SEARCH_TRACK_COLS,
+    len_col_width, mark_selected, table_frame, HeaderSpec, TrackCols, SEARCH_HIT_COLS,
+    SEARCH_TRACK_COLS,
 };
 use crate::ui::views::widgets::{clean, placeholder, title_spans};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -236,7 +237,6 @@ fn draw_search_detail(f: &mut Frame, app: &mut App, inner: Rect) {
         app.ui.scrolloff,
     );
 
-    let selected = app.visual_range();
     let Some(d) = app.search.detail.as_ref() else { return };
     let end = (offset + visible).min(total);
     let cur_key = app.current_track().map(|t| t.rating_key.clone());
@@ -271,11 +271,7 @@ fn draw_search_detail(f: &mut Frame, app: &mut App, inner: Rect) {
             cells.push(Cell::from(Line::from(text).right_aligned()).style(theme::dim()));
         }
         cells.push(Cell::from(Line::from(dur).right_aligned()).style(theme::dim()));
-        let row = Row::new(cells);
-        rows.push(match selected {
-            Some((lo, hi)) if (lo..=hi).contains(&i) => row.style(theme::current_unfocused()),
-            _ => row,
-        });
+        rows.push(Row::new(cells));
     }
     let constraints: Vec<Constraint> = frame.col_w.iter().map(|w| Constraint::Length(*w)).collect();
     let mut state = TableState::default();
@@ -285,6 +281,7 @@ fn draw_search_detail(f: &mut Frame, app: &mut App, inner: Rect) {
     let table =
         Table::new(rows, constraints).column_spacing(1).row_highlight_style(theme::current());
     f.render_stateful_widget(table, frame.rows, &mut state);
+    mark_selected(f, frame.rows, app.visual_range(), cursor, offset);
     if let Some(bar) = frame.bar {
         render_scrollbar(f, bar, total, offset, visible);
     }
