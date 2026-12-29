@@ -63,8 +63,10 @@
 
 | Path | Responsibility |
 |------|----------------|
-| `src/main.rs` | Startup, wiring and the UI loop |
-| `src/cli.rs` | Command-line validation, before anything has a side effect |
+| `src/main.rs` | One run from the arguments to the exit status |
+| `src/cli.rs` | Command-line parsing and validation, before anything has a side effect |
+| `src/commands.rs`, `logging.rs` | `config --check`, `cache` and `log`; the log file |
+| `src/start.rs`, `ui_loop.rs` | Starting Plex, mpv, cava and the keyboard thread; the UI loop |
 | `src/lifecycle.rs` | How a run ends: exit status, the last message, signals |
 | `src/config/` | Schema and defaults (`mod.rs`, with `ui.rs`, `theme.rs` and `cava.rs` for their sections); paths (`paths.rs`); reading and writing the file (`file.rs`); the settings list (`settings.rs`) |
 | `src/inventory.rs` | Every setting described once, for the config screen; `every_setting_is_described` keeps it in step with the schema |

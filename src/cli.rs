@@ -1,4 +1,7 @@
-//! `main` ignores unknown words, so this refuses `shmc confg` before any side effect.
+//! The command line. Unknown words are refused before any side effect.
+
+use shmc::config;
+use std::path::{Path, PathBuf};
 
 const COMMANDS: &[&str] = &["config", "setup", "cache", "log", "update"];
 
@@ -152,6 +155,88 @@ fn edit_distance(a: &str, b: &str) -> usize {
     previous[b.len()]
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConfigMode {
+    Edit,
+    Check,
+    List,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BareCommand {
+    Player,
+    Setup,
+}
+
+pub fn bare_command(args: &[String]) -> BareCommand {
+    if args.iter().any(|a| a == "setup") {
+        BareCommand::Setup
+    } else {
+        BareCommand::Player
+    }
+}
+
+/// `--config FILE` or `--config=FILE`; the last one wins.
+pub fn config_arg(args: &[String]) -> Option<PathBuf> {
+    let i = args.iter().rposition(|a| a == "--config" || a.starts_with("--config="))?;
+    let arg = &args[i];
+    if let Some(value) = arg.strip_prefix("--config=") {
+        return (!value.is_empty()).then(|| PathBuf::from(value));
+    }
+    args.get(i + 1).map(PathBuf::from)
+}
+
+/// `args` without `--config FILE`, so a config file named `setup` is not the command.
+pub fn command_args(args: &[String]) -> Vec<String> {
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--config" {
+            it.next();
+        } else if !arg.starts_with("--config=") {
+            rest.push(arg.clone());
+        }
+    }
+    rest
+}
+
+pub fn config_mode(args: &[String]) -> Option<ConfigMode> {
+    if !args.iter().any(|a| a == "config") {
+        return None;
+    }
+    Some(if args.iter().any(|a| a == "--check") {
+        ConfigMode::Check
+    } else if args.iter().any(|a| a == "--list") {
+        ConfigMode::List
+    } else {
+        ConfigMode::Edit
+    })
+}
+
+pub fn print_help(config_path: Option<&Path>) {
+    println!(
+        "shmc {} — terminal music player for Plex\n\
+         \n\
+         USAGE:\n\
+         \x20 shmc                 start the player\n\
+         \x20 shmc config          edit settings and run checks\n\
+         \x20 shmc config --check  check config, server, mpv, cava and terminal\n\
+         \x20 shmc config --list   print every setting and its default\n\
+         \x20 shmc setup           (re)write the config interactively\n\
+         \x20 shmc update          replace this binary with the latest release\n\
+         \x20 shmc update --check  say whether a newer release exists\n\
+         \x20 shmc cache           show the cache size and log location\n\
+         \x20 shmc cache clear     delete cached album art\n\
+         \x20 shmc log [N]         print the last N lines of the logs, 60 by default\n\
+         \x20 shmc --version       print version\n\
+         \x20 shmc --config FILE   use a different config file\n\
+         \n\
+         Config: {}",
+        env!("CARGO_PKG_VERSION"),
+        config_path.map_or_else(|| config::NO_HOME.into(), |p| p.display().to_string())
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +334,61 @@ mod tests {
         let err = validate(&args(&["log", "-5"])).unwrap_err();
         assert!(err.contains("number of lines"), "{err}");
         assert!(!err.contains("unknown option"), "{err}");
+    }
+
+    #[test]
+    fn config_path_accepts_both_spellings_last_wins() {
+        assert_eq!(config_arg(&args(&[])), None);
+        assert_eq!(
+            config_arg(&args(&["--config", "a.toml", "config"])),
+            Some(PathBuf::from("a.toml"))
+        );
+        assert_eq!(
+            config_arg(&args(&["--config=a.toml", "config"])),
+            Some(PathBuf::from("a.toml"))
+        );
+        assert_eq!(
+            config_arg(&args(&["--config", "a.toml", "--config", "b.toml", "config"])),
+            Some(PathBuf::from("b.toml"))
+        );
+        assert_eq!(config_arg(&args(&["--config", "config"])), Some(PathBuf::from("config")));
+        assert_eq!(config_arg(&args(&["--config="])), None);
+        assert_eq!(config_arg(&args(&["--config"])), None);
+    }
+
+    #[test]
+    fn config_file_named_like_command_ok() {
+        for name in ["setup", "config", "cache", "log"] {
+            let rest = command_args(&args(&["--config", name]));
+            assert_eq!(bare_command(&rest), BareCommand::Player, "{name}");
+            assert_eq!(config_mode(&rest), None, "{name}");
+            assert!(!rest.iter().any(|a| a == "cache" || a == "log"), "{name}");
+        }
+        assert_eq!(
+            command_args(&args(&["config", "--config=x.toml", "--check", "--config", "log"])),
+            args(&["config", "--check"])
+        );
+    }
+
+    #[test]
+    fn config_mode_distinguishes_edit_check_and_list() {
+        assert_eq!(config_mode(&args(&["config"])), Some(ConfigMode::Edit));
+        assert_eq!(config_mode(&args(&["config", "--check"])), Some(ConfigMode::Check));
+        assert_eq!(
+            config_mode(&args(&["--config", "x", "config", "--check"])),
+            Some(ConfigMode::Check)
+        );
+        assert_eq!(config_mode(&args(&["config", "--list"])), Some(ConfigMode::List));
+        assert_eq!(
+            config_mode(&args(&["--config", "x", "config", "--list"])),
+            Some(ConfigMode::List)
+        );
+        assert_eq!(config_mode(&args(&["--check"])), None);
+    }
+
+    #[test]
+    fn bare_command_detects_setup() {
+        assert_eq!(bare_command(&args(&["setup"])), BareCommand::Setup);
+        assert_eq!(bare_command(&args(&["setup", "--config", "x"])), BareCommand::Setup);
     }
 }
