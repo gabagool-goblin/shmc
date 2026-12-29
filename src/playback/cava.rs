@@ -222,9 +222,13 @@ pub fn controller(mut cfg: CavaConfig) -> (CavaControl, UnboundedReceiver<CavaEv
                     Some(CavaCmd::Configure(new)) => {
                         cfg = *new;
                         keep = false;
-                        restart = true;
+                        restart = playing;
+                        stop_at = None;
                         if let Some(c) = child.take() {
                             c.shutdown().await;
+                        }
+                        if !playing {
+                            let _ = ev_tx.send(CavaEvent::blank());
                         }
                     }
                     Some(CavaCmd::Stop) => {
@@ -772,6 +776,31 @@ noise_reduction = 77
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         panic!("cava is still running");
+    }
+
+    #[tokio::test]
+    async fn new_settings_while_paused_wait_for_the_next_play() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let starts = dir.path().join("starts");
+        let script = format!(
+            "echo s >> '{}'\nwhile true; do printf '{}'; sleep 0.01; done",
+            starts.display(),
+            "x".repeat(BARS)
+        );
+        let count = || std::fs::read_to_string(&starts).unwrap_or_default().lines().count();
+        let cfg = fake_cava(dir.path(), &script);
+        let (control, mut events) = controller(cfg.clone());
+        control.play();
+        assert_eq!(next_frame(&mut events).await, [b'x'; BARS]);
+        control.pause();
+        control.configure(CavaConfig { framerate: 50, ..cfg });
+        while next_frame(&mut events).await != [0; BARS] {}
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(count(), 1, "started while paused");
+        control.play();
+        assert_eq!(next_frame(&mut events).await, [b'x'; BARS]);
+        assert_eq!(count(), 2);
+        control.shutdown().await;
     }
 
     #[tokio::test]
