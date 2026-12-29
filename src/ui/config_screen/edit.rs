@@ -10,7 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 impl Screen {
     /// `custom…` in a preset picker: a text field for glyphs or a preset name.
     fn begin_custom(&mut self, setting: &'static Setting) {
-        let text = self.value(setting);
+        let text = self.raw_value(setting);
         self.editor = Some(Editor::Field {
             initial: text.clone(),
             text: TextInput::new(text),
@@ -54,7 +54,7 @@ impl Screen {
     }
 
     pub(super) fn begin_edit(&mut self, setting: &'static Setting) {
-        let current = self.value(setting);
+        let current = self.raw_value(setting);
         match setting.kind {
             Kind::Bool => {
                 let on = current.trim() != "true";
@@ -114,8 +114,7 @@ impl Screen {
                 }));
             }
             Kind::Text if setting.key == "plex.music_section" => {
-                let id = if current == "(empty)" { String::new() } else { current };
-                self.begin_library(id);
+                self.begin_library(current);
             }
             Kind::Pair | Kind::Triple => {
                 let text = match crate::setup::get_by_key(&self.cfg, setting.key) {
@@ -131,10 +130,9 @@ impl Screen {
                 });
             }
             _ => {
-                let text = if current == "(empty)" { String::new() } else { current.clone() };
                 self.editor = Some(Editor::Field {
-                    initial: text.clone(),
-                    text: TextInput::new(text),
+                    initial: current.clone(),
+                    text: TextInput::new(current),
                     secret: false,
                 });
             }
@@ -146,7 +144,7 @@ impl Screen {
         let Some(setting) = self.selected() else {
             return;
         };
-        let current = self.value(setting);
+        let current = self.raw_value(setting);
         let current = current.trim();
         match setting.kind {
             Kind::Bool => {

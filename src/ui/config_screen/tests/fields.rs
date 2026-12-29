@@ -245,3 +245,20 @@ fn unused_setting_dimmed_with_reason() {
     assert_eq!(label_fg(&mut screen, "Visualizer fps"), text);
     assert_eq!(label_fg(&mut screen, "Art pane width"), text);
 }
+
+#[test]
+fn default_audio_source_is_not_replaced_by_its_placeholder() {
+    let mut screen = ctx();
+    select(&mut screen, "cava.source");
+    enter(&mut screen);
+    let Some(Editor::Picker { options, index, .. }) = &screen.editor else {
+        panic!("the chooser is not open");
+    };
+    assert_eq!(options[*index], "");
+    let sources = options.clone();
+    enter(&mut screen);
+    assert_eq!(screen.cfg.cava.source, "");
+
+    screen.handle(key(KeyCode::Right)).unwrap();
+    assert_eq!(&screen.cfg.cava.source, sources.get(1).unwrap_or(&sources[0]));
+}
