@@ -9,6 +9,7 @@ use shmc::ui::app::{PlexHandle, Tab};
 use shmc::ui::{self, App, Msg};
 use std::path::Path;
 use std::time::{Duration, Instant};
+use tokio::runtime::Handle;
 
 const DEFAULT_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
@@ -89,10 +90,11 @@ fn cava_wanted(app: &App) -> CavaWanted {
     }
 }
 
-/// Runs on the bare main thread (no tokio context), so `blocking_recv` is legal.
+/// Runs outside the runtime, so it may block; `rt` is for a wait with a limit.
 pub fn run(
     terminal: &mut ui::term::Term,
     started: &mut Started,
+    rt: &Handle,
     config_path: &Path,
     config_stamp: Option<Stamp>,
 ) -> Result<UiEnd> {
@@ -135,7 +137,19 @@ pub fn run(
     let mut last_slow_log: Option<Instant> = None;
     let mut draw_error = None;
 
-    while let Some(msg) = started.msg_rx.blocking_recv() {
+    loop {
+        let unsaved = queue_file.as_deref().zip(app.autosave_wait(Instant::now()));
+        let msg = if let Some((path, limit)) = unsaved {
+            let recv = async { tokio::time::timeout(limit, started.msg_rx.recv()).await };
+            let Ok(msg) = rt.block_on(recv) else {
+                app.autosave_queue(path, Instant::now());
+                continue;
+            };
+            msg
+        } else {
+            started.msg_rx.blocking_recv()
+        };
+        let Some(msg) = msg else { break };
         let mut redraw = Redraw::default();
         apply_msg(msg, &mut app, &mut redraw);
         for _ in 0..MAX_COALESCE {

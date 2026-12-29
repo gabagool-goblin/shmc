@@ -277,6 +277,23 @@ async fn a_playing_queue_is_saved_every_30_seconds_only_when_it_changed() {
 }
 
 #[tokio::test]
+async fn a_change_while_idle_is_saved_without_another_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("queue.json");
+    let mut app = new_app().await;
+    app.queue.items = (0..3).map(track).collect();
+    let start = std::time::Instant::now();
+    let at = |s| start + std::time::Duration::from_secs(s);
+
+    app.autosave_queue(&path, at(0));
+    app.autosave_queue(&path, at(5));
+    assert_eq!(app.autosave_wait(at(5)), Some(std::time::Duration::from_secs(25)));
+    app.autosave_queue(&path, at(30));
+    assert_eq!(written(&path).tracks, keys(&[0, 1, 2]));
+    assert_eq!(app.autosave_wait(at(31)), None, "an idle player is not woken again");
+}
+
+#[tokio::test]
 async fn turning_restore_queue_off_and_on_saves_the_queue_again() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("queue.json");

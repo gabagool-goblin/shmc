@@ -68,6 +68,8 @@ const AUTOSAVE_EVERY: Duration = Duration::from_secs(30);
 #[derive(Debug, Default)]
 pub(super) struct Autosave {
     due: Option<Instant>,
+    /// Something happened since the last save was due.
+    pending: bool,
     /// The queue as it was when mpv went away.
     at_exit: Option<SavedQueue>,
     written: Option<SavedQueue>,
@@ -159,11 +161,9 @@ impl App {
     }
 
     pub fn autosave_queue(&mut self, path: &Path, now: Instant) {
-        let Some(due) = self.autosave.due else {
-            self.autosave.due = Some(now + AUTOSAVE_EVERY);
-            return;
-        };
-        if now < due {
+        let due = *self.autosave.due.get_or_insert(now + AUTOSAVE_EVERY);
+        self.autosave.pending = now < due;
+        if self.autosave.pending {
             return;
         }
         self.autosave.due = Some(now + AUTOSAVE_EVERY);
@@ -172,6 +172,12 @@ impl App {
             self.restore.unapplied &= saved.tracks.is_empty();
             self.autosave.written = Some(saved);
         }
+    }
+
+    /// How long until `autosave_queue` has to run again without a message; `None` when idle.
+    pub fn autosave_wait(&self, now: Instant) -> Option<Duration> {
+        let due = self.autosave.due.filter(|_| self.autosave.pending)?;
+        Some(due.saturating_duration_since(now))
     }
 
     /// False when the write failed.

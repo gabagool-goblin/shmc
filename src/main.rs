@@ -178,7 +178,8 @@ fn run() -> Result<()> {
     let result = (|| {
         ui::term::install_panic_hook();
         let mut terminal = ui::term::setup()?;
-        let result = ui_loop::run(&mut terminal, &mut started, &config_path, config_stamp);
+        let result =
+            ui_loop::run(&mut terminal, &mut started, rt.handle(), &config_path, config_stamp);
         let restored = ui::term::restore(terminal);
         result.and_then(|end| restored.map(|()| end))
     })();
