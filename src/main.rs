@@ -3,11 +3,12 @@ use cli::{BareCommand, ConfigMode};
 use shmc::config::watch::Stamp;
 use shmc::lifecycle::{self, Outcome};
 use shmc::ui::{self, Msg};
-use shmc::{config, plex, setup};
+use shmc::{config, playback, plex, setup};
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::Duration;
+use tokio::sync::{mpsc::UnboundedSender, watch};
 
 mod cli;
 mod commands;
@@ -160,15 +161,12 @@ fn run() -> Result<()> {
             .send(Msg::Error("playback reports are off: cannot store the client id".into()));
     }
 
-    {
-        let tx = started.msg_tx.clone();
-        let mut signals = signals.clone();
-        rt.spawn(async move {
-            if signals.wait_for(|sig| sig.is_some()).await.is_ok() {
-                let _ = tx.send(Msg::Quit);
-            }
-        });
-    }
+    rt.spawn(quit_on_signal(
+        signals.clone(),
+        started.msg_tx.clone(),
+        started.mpv.clone(),
+        started.cava.clone(),
+    ));
 
     if let Some(arg) = &started.mpv.ignored_setting {
         eprintln!(
@@ -207,6 +205,30 @@ fn run() -> Result<()> {
     }
     Ok(())
 }
+
+/// Ends the run from here if the UI loop does not: it can be stuck on a terminal that takes no
+/// output.
+async fn quit_on_signal(
+    mut signals: watch::Receiver<Option<i32>>,
+    ui: UnboundedSender<Msg>,
+    mpv: playback::MpvHandle,
+    cava: Option<playback::cava::CavaControl>,
+) {
+    let Ok(signal) = signals.wait_for(|sig| sig.is_some()).await.map(|sig| *sig) else { return };
+    let _ = ui.send(Msg::Quit);
+    tokio::time::sleep(FORCE_QUIT_AFTER).await;
+    mpv.shutdown().await;
+    if let Some(cava) = cava {
+        cava.shutdown().await;
+    }
+    // Can block like the UI loop does.
+    let restored = tokio::task::spawn_blocking(ui::term::restore_if_active);
+    let _ = tokio::time::timeout(Duration::from_millis(200), restored).await;
+    std::process::exit(Outcome::Signal(signal.unwrap_or(0)).exit_code());
+}
+
+/// Longer than an ordinary quit, which can wait 2 s for a change and 2 s for the last report.
+const FORCE_QUIT_AFTER: Duration = Duration::from_secs(6);
 
 /// `None` when there is no file; one that cannot be looked at is an error.
 fn read_config(path: &PathBuf) -> Result<Option<config::Config>> {
