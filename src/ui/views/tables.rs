@@ -251,7 +251,6 @@ pub(super) fn build_track_rows(
     visible: usize,
     total: usize,
     current_key: Option<&str>,
-    selected: Option<(usize, usize)>,
     cells: impl Fn(&crate::plex::Track, usize, Style, bool) -> Vec<Cell<'static>>,
 ) -> Vec<Row<'static>> {
     let raw = tracks.len();
@@ -263,13 +262,25 @@ pub(super) fn build_track_rows(
         let playing = current_key == Some(t.rating_key.as_str());
         let base =
             if playing { theme::accent().add_modifier(Modifier::BOLD) } else { theme::text() };
-        let row = Row::new(cells(t, real, base, playing));
-        rows.push(match selected {
-            Some((lo, hi)) if (lo..=hi).contains(&fi) => row.style(theme::current_unfocused()),
-            _ => row,
-        });
+        rows.push(Row::new(cells(t, real, base, playing)));
     }
     rows
+}
+
+/// Over the drawn rows: a row's own style would lose to its dim cells.
+pub(super) fn mark_selected(
+    f: &mut Frame,
+    rows: Rect,
+    selected: Option<(usize, usize)>,
+    cursor: Option<usize>,
+    offset: usize,
+) {
+    let Some((lo, hi)) = selected else { return };
+    for (i, y) in (offset..).zip(rows.top()..rows.bottom()) {
+        if (lo..=hi).contains(&i) && cursor != Some(i) {
+            f.buffer_mut().set_style(Rect { y, height: 1, ..rows }, theme::current_unfocused());
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

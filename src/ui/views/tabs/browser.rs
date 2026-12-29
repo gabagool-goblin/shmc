@@ -2,7 +2,7 @@ use crate::ui::app::{AlbumRow, App, BrowserCol};
 use crate::ui::scroll::ScrollId;
 use crate::ui::scrollbar::render_scrollbar;
 use crate::ui::theme;
-use crate::ui::views::tables::{len_col_width, table_frame, track_number_width};
+use crate::ui::views::tables::{len_col_width, mark_selected, table_frame, track_number_width};
 use crate::ui::views::widgets::{
     begin_list, build_range, clean, hl, indicator_text, no_matches, render_bar, render_list,
     spans_clean, title_spans, window,
@@ -159,7 +159,6 @@ pub(in crate::ui::views) fn draw_browser_tab(f: &mut Frame, app: &mut App, area:
             let parent_artist = parent_artist(app);
             let cur_key = app.current_track().map(|t| t.rating_key.clone());
             let end = (offset + visible).min(total);
-            let selected = app.visual_range();
             let mut rows: Vec<Row> = Vec::with_capacity(end.saturating_sub(offset));
             for fi in offset..end {
                 let real = app.browser.tracks.filter.real(fi, raw);
@@ -183,20 +182,14 @@ pub(in crate::ui::views) fn draw_browser_tab(f: &mut Frame, app: &mut App, area:
                     .duration_ms
                     .map(|ms| theme::format_time(ms as f64 / 1000.0))
                     .unwrap_or_default();
-                let row = Row::new(vec![
+                rows.push(Row::new(vec![
                     Cell::from(Line::from(Span::styled(
                         format!("{:>w$}", real + 1, w = frame.col_w[0] as usize),
                         dim,
                     ))),
                     Cell::from(Line::from(spans)),
                     Cell::from(Line::from(dur).right_aligned()).style(dim),
-                ]);
-                rows.push(match selected {
-                    Some((lo, hi)) if (lo..=hi).contains(&fi) => {
-                        row.style(theme::current_unfocused())
-                    }
-                    _ => row,
-                });
+                ]));
             }
             let col_w: Vec<Constraint> =
                 frame.col_w.iter().map(|w| Constraint::Length(*w)).collect();
@@ -204,9 +197,11 @@ pub(in crate::ui::views) fn draw_browser_tab(f: &mut Frame, app: &mut App, area:
             if let Some(c) = cursor {
                 state.select(Some(c.saturating_sub(offset).min(rows.len().saturating_sub(1))));
             }
-            let table =
-                Table::new(rows, col_w).column_spacing(1).row_highlight_style(theme::current());
+            let table = Table::new(rows, col_w)
+                .column_spacing(1)
+                .row_highlight_style(hl(focus == BrowserCol::Tracks));
             f.render_stateful_widget(table, frame.rows, &mut state);
+            mark_selected(f, frame.rows, app.visual_range(), cursor, offset);
         }
         if let Some(bar) = frame.bar {
             render_scrollbar(f, bar, total, offset, visible);

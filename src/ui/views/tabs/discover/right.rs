@@ -1,7 +1,7 @@
 use super::super::draw_list_label;
 use crate::plex::discover::LibraryList;
 use crate::plex::discover::ShelfItems;
-use crate::ui::app::{App, Pane, TracksSource};
+use crate::ui::app::{App, DiscoverCol, Pane, TracksSource};
 use crate::ui::filter::ListFilter;
 use crate::ui::period::PeriodKind;
 use crate::ui::playlist_load::group;
@@ -9,10 +9,10 @@ use crate::ui::scroll::ScrollId;
 use crate::ui::scrollbar::render_scrollbar;
 use crate::ui::theme;
 use crate::ui::views::tables::{
-    build_track_rows, len_col_width, plain_track_cells, table_frame, track_cols, track_headers,
-    HeaderSpec, TrackCols, TRACK_LEGACY,
+    build_track_rows, len_col_width, mark_selected, plain_track_cells, table_frame, track_cols,
+    track_headers, HeaderSpec, TrackCols, TRACK_LEGACY,
 };
-use crate::ui::views::widgets::cell;
+use crate::ui::views::widgets::{cell, hl};
 use crate::ui::when::played_at;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -114,7 +114,6 @@ fn draw_tracks(f: &mut Frame, app: &mut App, area: Rect) {
         visible,
         total,
         cur_key.as_deref(),
-        app.visual_range(),
         |t, real, base, playing| {
             let rating = app.rating_text(&t.rating_key, t.user_rating);
             let mut cells = plain_track_cells(
@@ -140,7 +139,9 @@ fn draw_tracks(f: &mut Frame, app: &mut App, area: Rect) {
             cells
         },
     );
-    render_rows(f, frame.rows, &frame.col_w, rows, cursor, offset);
+    let focused = app.discover.focus == DiscoverCol::Right;
+    render_rows(f, frame.rows, &frame.col_w, rows, cursor, offset, focused);
+    mark_selected(f, frame.rows, app.visual_range(), cursor, offset);
     if let Some(bar) = frame.bar {
         render_scrollbar(f, bar, total, offset, visible);
     }
@@ -207,7 +208,8 @@ fn draw_items(f: &mut Frame, app: &mut App, area: Rect) {
             }
         })
         .collect();
-    render_rows(f, frame.rows, w, rows, cursor, offset);
+    let focused = app.discover.focus == DiscoverCol::Right;
+    render_rows(f, frame.rows, w, rows, cursor, offset, focused);
     if let Some(bar) = frame.bar {
         render_scrollbar(f, bar, total, offset, visible);
     }
@@ -248,12 +250,13 @@ fn render_rows(
     rows: Vec<Row>,
     cursor: Option<usize>,
     offset: usize,
+    focused: bool,
 ) {
     let widths: Vec<Constraint> = col_w.iter().map(|w| Constraint::Length(*w)).collect();
     let mut state = TableState::default();
     if let Some(c) = cursor {
         state.select(Some(c.saturating_sub(offset).min(rows.len().saturating_sub(1))));
     }
-    let table = Table::new(rows, widths).column_spacing(1).row_highlight_style(theme::current());
+    let table = Table::new(rows, widths).column_spacing(1).row_highlight_style(hl(focused));
     f.render_stateful_widget(table, area, &mut state);
 }
