@@ -1,9 +1,12 @@
-use super::{DiscoverCmd, DiscoverCol, ItemsPane, OpenKind, Opened, Pane, PendingOpen};
+use super::{DiscoverCmd, ItemsPane, OpenKind, Opened, Pane, PendingOpen};
 use super::{TracksPane, TracksSource};
 use crate::plex::discover::ShelfItems;
 use crate::plex::PlexClient;
 use crate::ui::app::{sort_albums, App, ListRef, Msg, PlexCmd};
 use tokio::sync::mpsc::UnboundedSender;
+
+/// Rows of an opened playlist when `ui.preview_tracks` turns previews off.
+const PLAYLIST_PAGE: usize = 500;
 
 pub(super) async fn open(
     client: &PlexClient,
@@ -42,7 +45,10 @@ impl App {
     pub(in crate::ui::app) fn open_item(&mut self) {
         let Some(real) = self.real_at(ListRef::DItems) else { return };
         let Pane::Items(pane) = &self.discover.pane else { return };
-        let size = self.ui.preview_tracks.max(1);
+        let size = match self.ui.preview_tracks {
+            0 => PLAYLIST_PAGE,
+            n => n,
+        };
         let opened = match &pane.items {
             ShelfItems::Albums(v) => v.get(real).map(|a| {
                 (a.rating_key.clone(), a.title.clone(), OpenKind::Album, "loading album…")
@@ -121,7 +127,6 @@ impl App {
         self.drop_visual(ListRef::DTracks);
         let old = std::mem::replace(&mut self.discover.pane, new);
         self.discover.back.push(old);
-        self.discover.focus = DiscoverCol::Right;
         self.settle_focus();
     }
 

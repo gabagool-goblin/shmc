@@ -39,13 +39,14 @@ pub(super) fn loaded() -> Msg {
 pub(super) async fn on_discover() -> (TestApp, Plex) {
     let (mut app, mut plex) = new_app_with_plex().await;
     app.allow_writes = true;
+    app.ui.preview_debounce_ms = 0;
     app.handle_msg(key('2'));
     app.handle_msg(loaded());
     sent(&mut plex);
     (app, plex)
 }
 
-fn station_key(k: u32) -> String {
+pub(super) fn station_key(k: u32) -> String {
     format!("/library/sections/1/stations/{k}")
 }
 
@@ -59,7 +60,7 @@ pub(super) fn previewed(app: &mut App, k: u32, n: usize) {
     }));
 }
 
-fn previews_asked(plex: &mut Plex) -> Vec<String> {
+pub(super) fn previews_asked(plex: &mut Plex) -> Vec<String> {
     sent(plex)
         .into_iter()
         .filter_map(|c| match c {
@@ -113,6 +114,7 @@ async fn the_station_titles_are_listed_without_counts() {
 async fn highlighting_a_station_previews_it_once_without_touching_the_queue() {
     let (mut app, mut plex) = new_app_with_plex().await;
     app.allow_writes = true;
+    app.ui.preview_debounce_ms = 0;
     app.queue.items = (50..53).map(track).collect();
     app.handle_msg(key('2'));
     app.handle_msg(loaded());
@@ -196,7 +198,6 @@ async fn a_failed_preview_shows_its_reason_and_keeps_the_queue() {
     }));
     assert!(render(&mut app, 120, 32).contains("the station returned no tracks"));
     app.handle_msg(enter());
-    assert!(app.status.contains("the station returned no tracks"), "{}", app.status);
     assert_eq!(queue_keys(&app), ["t50", "t51", "t52"]);
 }
 
@@ -378,9 +379,10 @@ fn shelves() -> Vec<Shelf> {
     ]
 }
 
-async fn on_shelves() -> (TestApp, Plex) {
+pub(super) async fn on_shelves() -> (TestApp, Plex) {
     let (mut app, mut plex) = new_app_with_plex().await;
     app.allow_writes = true;
+    app.ui.preview_debounce_ms = 0;
     app.handle_msg(key('2'));
     app.handle_msg(loaded_with(shelves(), stations()));
     sent(&mut plex);

@@ -22,6 +22,7 @@ mod browse;
 mod columns;
 mod consume;
 mod discover;
+mod discover_loading;
 mod failures;
 mod header;
 mod keys;

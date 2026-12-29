@@ -119,7 +119,7 @@ auto_follow = true            # Keep the playing track at the top of the Queue
 center_cursor = true          # Centre cursor when jumping to the playing track
 prev_restart_secs = 3         # `<` restarts a track played longer than this; 0 always goes back
 preview_tracks = 500          # Tracks loaded for playlist previews; 0 = disabled
-preview_debounce_ms = 150     # Delay before loading a preview
+preview_debounce_ms = 150     # Delay before loading a playlist or station preview
 confirm_playlist_over = 1000  # Confirm before queueing larger playlists; 0 = disabled
 restore_queue = true          # Bring the queue back, paused, on the next start
 check_for_updates = false     # Say when a newer release is out, checked once per start
