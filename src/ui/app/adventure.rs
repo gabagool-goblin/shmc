@@ -59,7 +59,7 @@ async fn build(
     for (i, pair) in stops.windows(2).enumerate() {
         let _ = tx.send(Msg::AdventureProgress { key: key.to_string(), leg: i + 1, legs });
         match client.compute_path(section, &pair[0].key, &pair[1].key).await {
-            Ok(leg) if !leg.is_empty() => stitch(&mut path, leg),
+            Ok(leg) if !leg.is_empty() => stitch(&mut path, leg, &stops[..=i + 1]),
             Ok(_) => {
                 return AdventureOutcome::NoPath {
                     from: pair[0].title.clone(),
@@ -75,11 +75,19 @@ async fn build(
     AdventureOutcome::Path(path)
 }
 
-/// Appends `leg` minus its first track (the path's last) and any track the path holds.
-fn stitch(path: &mut Vec<Track>, leg: Vec<Track>) {
+/// Appends `leg` minus its first track (the path's last) and any track the path holds, but
+/// always its end, the last of `stops`.
+fn stitch(path: &mut Vec<Track>, leg: Vec<Track>, stops: &[Stop]) {
+    let Some((end, before)) = stops.split_last() else { return };
     let junction = usize::from(!path.is_empty());
     for t in leg.into_iter().skip(junction) {
-        if !path.iter().any(|p| p.rating_key == t.rating_key) {
+        let held = path.iter().position(|p| p.rating_key == t.rating_key);
+        if t.rating_key == end.key {
+            if let Some(at) = held.filter(|_| before.iter().all(|s| s.key != end.key)) {
+                path.remove(at);
+            }
+            path.push(t);
+        } else if held.is_none() {
             path.push(t);
         }
     }
@@ -254,6 +262,21 @@ mod tests {
         assert!(lines[0].contains("startID=1&endID=2"), "{lines:?}");
         assert!(lines[1].contains("startID=2&endID=3"), "{lines:?}");
         assert_eq!(lines.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_path_ends_at_the_last_stop_even_if_it_was_passed_before() {
+        let returns = built(&["1", "2", "1"], "music-analysis", |a, _| match a {
+            "1" => (200, leg_xml(&["1", "7", "2"])),
+            _ => (200, leg_xml(&["2", "8", "1"])),
+        });
+        assert_eq!(keys(returns.await.0), ["1", "7", "2", "8", "1"]);
+
+        let passed = built(&["1", "2", "3"], "music-analysis", |a, _| match a {
+            "1" => (200, leg_xml(&["1", "3", "2"])),
+            _ => (200, leg_xml(&["2", "8", "3"])),
+        });
+        assert_eq!(keys(passed.await.0), ["1", "2", "8", "3"]);
     }
 
     #[tokio::test]
