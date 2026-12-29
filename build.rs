@@ -7,6 +7,8 @@ fn main() {
     // `rerun-if-changed=build.rs` alone would freeze the stamp at the first commit.
     if let Some(git_dir) = git(["rev-parse", "--absolute-git-dir"]).map(PathBuf::from) {
         watch(&git_dir.join("HEAD"));
+        // Every commit adds a line, also one that makes a packed ref loose again.
+        watch(&git_dir.join("logs/HEAD"));
         if let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD")) {
             if let Some(reference) = head.trim().strip_prefix("ref: ") {
                 // In a worktree the branch ref is in the main repo's `.git`.
