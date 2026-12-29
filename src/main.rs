@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use shmc::config::watch::Stamp;
 use shmc::lifecycle::{self, Outcome, UiEnd};
 use shmc::{cache, config, doctor, playback, plex, redact, setup, ui};
 use std::path::PathBuf;
@@ -148,7 +149,7 @@ fn run() -> Result<()> {
         }
     }
 
-    let mut cfg = load_or_setup(&rt, &config_path, &args)?;
+    let (mut cfg, config_stamp) = load_or_setup(&rt, &config_path, &args)?;
     cfg.set_themes_dir(&config_path);
     let (appearance, problems) = ui::theme::appearance_from_config(&cfg.theme);
     ui::theme::set_appearance(appearance, cfg.ui.ascii_icons());
@@ -222,7 +223,7 @@ fn run() -> Result<()> {
     let result = (|| {
         ui::term::install_panic_hook();
         let mut terminal = ui::term::setup()?;
-        let result = ui_loop(&mut terminal, &mut started, &config_path);
+        let result = ui_loop(&mut terminal, &mut started, &config_path, config_stamp);
         ui::term::restore(&mut terminal)?;
         result
     })();
@@ -271,8 +272,9 @@ fn load_or_setup(
     rt: &tokio::runtime::Runtime,
     config_path: &PathBuf,
     args: &[String],
-) -> Result<config::Config> {
+) -> Result<(config::Config, Option<Stamp>)> {
     let wants_setup = bare_command(args) == BareCommand::Setup;
+    let stamp = config::watch::stamp(config_path);
 
     let existing =
         if config_path.exists() { Some(config::Config::read(config_path)?) } else { None };
@@ -285,10 +287,11 @@ fn load_or_setup(
             }
             bail!("{}", setup::hint(config_path));
         }
-        return rt.block_on(setup::interactive(config_path, existing));
+        let cfg = rt.block_on(setup::interactive(config_path, existing))?;
+        return Ok((cfg, config::watch::stamp(config_path)));
     }
 
-    Ok(existing.expect("config exists"))
+    Ok((existing.expect("config exists"), stamp))
 }
 
 fn print_help(config_path: Option<&std::path::Path>) {
@@ -719,6 +722,7 @@ fn ui_loop(
     terminal: &mut ui::term::Term,
     started: &mut Started,
     config_path: &std::path::Path,
+    config_stamp: Option<Stamp>,
 ) -> Result<UiEnd> {
     let cfg = &started.cfg;
     let mut app = App::new(
@@ -742,7 +746,13 @@ fn ui_loop(
     let mut queue_file = app.restore_saved_queue(cfg.ui.restore_queue);
     let startup =
         ui::app::reload::Startup { cava: started.cava.is_some(), client_id: started.has_client_id };
-    ui::app::reload::watch(config_path.to_path_buf(), cfg.clone(), startup, started.msg_tx.clone());
+    ui::app::reload::watch(
+        config_path.to_path_buf(),
+        config_stamp,
+        cfg.clone(),
+        startup,
+        started.msg_tx.clone(),
+    );
 
     let cava = started.cava.clone();
     let mut cava_state = cava_wanted(&app);
