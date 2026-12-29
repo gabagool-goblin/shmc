@@ -2,6 +2,7 @@
 
 use super::playlist_edit::{now_secs, BUSY};
 use super::{App, ListRef, Msg, PlaylistsCol};
+use crate::playback::MpvCmd;
 use crate::plex::playlist_edit::{Change, PlaylistEdit};
 use crate::plex::Track;
 use std::collections::HashSet;
@@ -198,7 +199,7 @@ impl App {
         self.refresh_playlist_preview(&id);
     }
 
-    /// Sends a pending move and waits up to `limit`; false if a change failed or got no answer.
+    /// Sends a pending move and waits up to `limit` with mpv paused; false if a change failed or got no answer.
     pub fn finish_playlist_edits(
         &mut self,
         rx: &mut UnboundedReceiver<Msg>,
@@ -212,6 +213,9 @@ impl App {
                 || a.add_reading()
                 || a.rating_running()
         };
+        if left(self) {
+            let _ = self.mpv.tx.send(MpvCmd::SetPause { paused: true });
+        }
         let mut failed = false;
         while left(self) && std::time::Instant::now() < deadline {
             match rx.try_recv() {

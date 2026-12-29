@@ -1,5 +1,6 @@
 use super::playlist_edit::{edits, open_playlist, playlist_keys, removed, writable_app, Plex};
 use super::*;
+use shmc::playback::MpvCmd;
 use shmc::plex::playlist_edit::{After, Change, EditReply, PlaylistEdit};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -251,6 +252,21 @@ async fn quitting_sends_a_pending_move_and_returns() {
     app.finish_playlist_edits(&mut msgs, Duration::from_millis(100));
     assert_eq!(moves(edits(&mut plex)), [move_of("i0", Some("i1"))]);
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn the_music_stops_while_quitting_waits_for_plex() {
+    for (moved, want) in [("J", 1), ("", 0)] {
+        let (mut app, _plex, mut msgs) = app_with_msgs().await;
+        let (mpv_tx, mut mpv) = unbounded_channel();
+        app.mpv.tx = mpv_tx;
+        open_playlist(&mut app, false, 4);
+        keys(&mut app, moved);
+        app.finish_playlist_edits(&mut msgs, Duration::from_millis(50));
+        let sent = std::iter::from_fn(|| mpv.try_recv().ok());
+        let pauses = sent.filter(|c| matches!(c, MpvCmd::SetPause { paused: true })).count();
+        assert_eq!(pauses, want, "{moved:?}");
+    }
 }
 
 #[tokio::test]
