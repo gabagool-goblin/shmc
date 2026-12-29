@@ -23,8 +23,9 @@ Options:
 
 Prebuilt binaries: macOS on Apple Silicon, Linux on x86_64 and arm64. Each
 download is checked against the release's SHA256SUMS. Inside a shmc checkout
-the script builds in place; anywhere else it builds from a shallow clone of
-https://github.com/gabagool-goblin/shmc in a temporary directory.
+the script builds in place, unless --version is given; anywhere else it builds
+from a shallow clone of https://github.com/gabagool-goblin/shmc in a temporary
+directory.
 EOF
 }
 
@@ -99,6 +100,14 @@ sha256_of() {
     fi
 }
 
+# Returns 1 when the release has no such file; any other failure ends the script.
+download() {
+    status="$(curl -fsSL -o "$2" -w '%{http_code}' "$1")" && return 0
+    [ "$status" = 404 ] ||
+        die "error: could not download $1; check the network and run this again"
+    return 1
+}
+
 # Sets $binary, or returns 1 when there is no usable prebuilt binary.
 fetch_binary() {
     target="$(platform_target)"
@@ -107,8 +116,8 @@ fetch_binary() {
     asset="shmc-$target.tar.gz"
     base="$repo_url/releases/download/$version"
     echo "==> downloading $asset ($version)"
-    if ! curl -fsSL -o "$tmp/$asset" "$base/$asset" ||
-        ! curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"; then
+    if ! download "$base/$asset" "$tmp/$asset" ||
+        ! download "$base/SHA256SUMS" "$tmp/SHA256SUMS"; then
         echo "note: no prebuilt binary for $target in $version; building from source" >&2
         return 1
     fi
@@ -128,8 +137,18 @@ fetch_binary() {
     binary="$tmp/shmc-$target/shmc"
 }
 
+if [ -z "$dest" ]; then
+    dest="${PREFIX:-$HOME/.local/bin}"
+fi
+case "$dest" in
+    /*) ;;
+    *) dest="$PWD/$dest" ;;
+esac
+
 build_dir=""
-if is_project_dir "."; then
+if [ -n "$version" ]; then
+    :
+elif is_project_dir "."; then
     build_dir="$(pwd)"
 elif is_project_dir ".."; then
     build_dir="$(cd .. && pwd)"
@@ -151,6 +170,9 @@ if [ -n "$build_dir" ]; then
 else
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/shmc-install.XXXXXX")"
     [ -n "$version" ] || version="$(latest_release)"
+    if [ -z "$version" ] && [ -z "$source_only" ] && command -v curl >/dev/null 2>&1; then
+        die "error: could not find the latest release; check the network and run this again"
+    fi
     if [ -z "$source_only" ] && [ -n "$version" ]; then
         fetch_binary || true
     fi
@@ -176,12 +198,8 @@ fi
 
 if [ -z "$binary" ]; then
     cd "$build_dir"
-    cargo build --release --locked
+    cargo build --release --locked --target-dir "$build_dir/target"
     binary="$build_dir/target/release/shmc"
-fi
-
-if [ -z "$dest" ]; then
-    dest="${PREFIX:-$HOME/.local/bin}"
 fi
 
 case "$dest" in
