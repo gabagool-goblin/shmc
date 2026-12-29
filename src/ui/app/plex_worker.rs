@@ -510,7 +510,8 @@ where
         }
     }
     let bytes = fetch().await?;
-    if cache_mb == 0 {
+    // Pruning for a cover over the limit would empty the cache.
+    if bytes.len() as u64 > cache_mb.saturating_mul(1024 * 1024) {
         return Ok((Arc::new(decode(bytes, max_size_px).await?), false));
     }
     let to_cache = bytes.clone();
@@ -660,6 +661,27 @@ mod tests {
         .unwrap();
         assert!(!cached);
         assert!(!other.exists());
+    }
+
+    #[tokio::test]
+    async fn a_cover_over_the_cache_limit_leaves_the_others_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let art = dir.path().join("art");
+        std::fs::create_dir_all(&art).unwrap();
+        std::fs::write(art.join("other.img"), b"other").unwrap();
+        // Bytes after the end of a PNG are ignored.
+        let mut big = tiny_png();
+        big.resize(1024 * 1024 + 1, 0);
+        let cache_file = art.join("big.img");
+        let (img, cached) = load_cached_art(&cache_file, 1, [0, 0], || {
+            let big = big.clone();
+            async move { Ok(big) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(img.width(), 4);
+        assert!(!cached && !cache_file.exists());
+        assert!(art.join("other.img").exists());
     }
 
     async fn worker(
