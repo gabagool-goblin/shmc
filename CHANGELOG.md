@@ -4,7 +4,7 @@ All notable changes to shmc are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 0.5.2 — 2026-12-29
 
 ### Fixed
 
@@ -13,7 +13,7 @@ All notable changes to shmc are documented here. The format follows
 - Saving a playlist goes on when Plex's reply is cut short.
 - Enter on a track in Search keeps the queue and shows an error when the rest of its album cannot be loaded; it used to play only that track.
 - When Plex cannot be reached, `m` shows the error, not "no similar tracks".
-- Radio, similar tracks and Sonic Adventure are no longer refused when the server does not list its Plex Pass features.
+- Radio, similar tracks and Sonic Adventure no longer say they need Plex Pass when the server leaves out its list of features.
 - Covers up to about 6000 × 6000 pixels are shown.
 - One unusual entry no longer makes a whole list, a search or the plex.tv sign-in fail.
 - Saving a setting keeps the comment lines above it.
