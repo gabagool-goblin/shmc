@@ -545,8 +545,13 @@ impl Screen {
             // A wedged screen still needs an exit.
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => false,
             KeyCode::Char('s') if ask == QuitAsk::Dirty => {
-                // A failed or conflicted save keeps the screen open.
-                !self.save()
+                // A failed or conflicted save, or its warning, keeps the screen open.
+                let saved = self.save();
+                let warned = crate::config::shared_config_warning(&self.path).is_some();
+                if saved && warned {
+                    self.quit_ask = None;
+                }
+                !saved || warned
             }
             KeyCode::Char('n' | 'N') | KeyCode::Esc => {
                 self.quit_ask = None;

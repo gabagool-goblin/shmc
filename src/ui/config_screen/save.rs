@@ -154,6 +154,10 @@ impl Screen {
                 name_keys(&later)
             ));
         }
+        if let Some(warning) = crate::config::shared_config_warning(&self.path) {
+            self.status_error = true;
+            status = format!("{warning}; {status}");
+        }
         self.status = status;
         true
     }

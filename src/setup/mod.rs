@@ -74,6 +74,9 @@ pub async fn interactive(path: &PathBuf, existing: Option<Config>) -> Result<Con
     cfg.save_changes(path, &baseline)?;
     println!();
     println!("saved {}", path.display());
+    if let Some(warning) = crate::config::shared_config_warning(path) {
+        println!("  ! {warning}");
+    }
     println!("Run 'shmc config' for themes, icons, leveling and the rest.");
 
     Config::load(path)

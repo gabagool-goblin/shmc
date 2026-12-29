@@ -12,8 +12,8 @@ pub use cava::{
     CavaConfig, CavaSettings, CAVA_FRAMERATE, CAVA_HIGHER_CUTOFF_HZ, CAVA_LOWER_CUTOFF_HZ,
     CAVA_NOISE_REDUCTION, CAVA_SENSITIVITY,
 };
-pub use file::retired_keys;
 pub(crate) use file::{ensure_config_dir, scrub_value};
+pub use file::{retired_keys, shared_config_warning};
 pub use paths::{
     cache_dir, config_path, log_dir, queue_path, state_dir, themes_dir_for, usable_log_dir, NO_HOME,
 };
