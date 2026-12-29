@@ -159,14 +159,18 @@ impl App {
                 }
             }
             Msg::PreviewPlaylist { key, epoch } => {
+                let due = epoch == self.preview_epoch
+                    && self.playlists.tracks_for.as_deref() == Some(key.as_str());
                 let still_selected = self.selected_playlist_key().as_deref() == Some(key.as_str());
-                if epoch == self.preview_epoch
+                if due
                     && still_selected
                     && self.tab == Tab::Playlists
                     && self.playlists.focus == PlaylistsCol::List
-                    && self.playlists.tracks_for.as_deref() == Some(key.as_str())
                 {
                     self.load_playlist_preview(key);
+                } else if due {
+                    // Asked for again on the next visit.
+                    self.playlists.tracks_for = None;
                 }
             }
             Msg::QueueReply { seq, outcome } => {

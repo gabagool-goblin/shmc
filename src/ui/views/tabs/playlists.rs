@@ -79,18 +79,7 @@ pub(in crate::ui::views) fn draw_playlists_tab(f: &mut Frame, app: &mut App, are
     }
 
     if app.playlists.tracks.items.is_empty() {
-        let key = app
-            .keymap
-            .first_key(KeyCtx::Playlists, &Act::Activate)
-            .unwrap_or_else(|| "Enter".into());
-        let msg = if app.playlists.list.items.is_empty() {
-            "no playlists found".to_string()
-        } else if app.ui.preview_tracks == 0 {
-            format!("preview off; {key} plays this playlist")
-        } else {
-            format!("highlight a playlist to preview, {key} plays it")
-        };
-        placeholder(f, items_pane, &msg);
+        placeholder(f, items_pane, &no_tracks_message(app));
         return;
     }
     let pane = items_pane;
@@ -165,5 +154,33 @@ pub(in crate::ui::views) fn draw_playlists_tab(f: &mut Frame, app: &mut App, are
     mark_selected(f, frame.rows, app.visual_range(), cursor, offset);
     if let Some(bar) = frame.bar {
         render_scrollbar(f, bar, total, offset, visible);
+    }
+}
+
+fn no_tracks_message(app: &App) -> String {
+    let p = &app.playlists;
+    let key =
+        app.keymap.first_key(KeyCtx::Playlists, &Act::Activate).unwrap_or_else(|| "Enter".into());
+    if p.list.items.is_empty() {
+        return if p.loading {
+            "loading playlists…".into()
+        } else if p.requested_at.is_none() {
+            "could not load the playlists; :refresh tries again".into()
+        } else {
+            "no playlists found".into()
+        };
+    }
+    if app.ui.preview_tracks == 0 {
+        return format!("preview off; {key} plays this playlist");
+    }
+    match &p.tracks_for {
+        Some(open) if p.tracks_total == Some(0) || p.preview_cache.contains_key(open) => {
+            "this playlist is empty".into()
+        }
+        Some(_) => "loading the playlist…".into(),
+        None if app.preview_blocked.is_some() => {
+            format!("could not load the playlist; {key} plays it")
+        }
+        None => format!("highlight a playlist to preview, {key} plays it"),
     }
 }

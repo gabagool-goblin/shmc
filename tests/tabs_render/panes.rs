@@ -79,6 +79,41 @@ async fn selected_rows_are_readable_to_their_last_column() {
 }
 
 #[tokio::test]
+async fn playlists_say_what_they_are_waiting_for() {
+    let (mut app, _plex) = new_app_with_plex().await;
+    app.ui.preview_debounce_ms = 0;
+    app.handle_msg(key('4'));
+    assert!(app.playlists.loading);
+    let screen = render(&mut app, 100, 30);
+    assert!(screen.contains("loading playlists") && !screen.contains("no playlists"), "{screen}");
+
+    let epoch = app.playlists.list_epoch;
+    app.handle_msg(Msg::PlaylistsLoaded { epoch, result: Err("no answer".into()) });
+    let screen = render(&mut app, 100, 30);
+    assert!(screen.contains("could not load the playlists"), "{screen}");
+
+    app.handle_msg(key('1'));
+    app.handle_msg(key('4'));
+    let epoch = app.playlists.list_epoch;
+    app.handle_msg(Msg::PlaylistsLoaded { epoch, result: Ok(vec![]) });
+    assert!(render(&mut app, 100, 30).contains("no playlists found"));
+
+    let list = vec![listed_playlist("p1", "One", 3), listed_playlist("p2", "Two", 0)];
+    app.playlists.list_epoch += 1;
+    let epoch = app.playlists.list_epoch;
+    app.handle_msg(Msg::PlaylistsLoaded { epoch, result: Ok(list) });
+    app.playlists.list.state.select(Some(0));
+    app.handle_msg(key('j'));
+    app.handle_msg(key('k'));
+    assert!(render(&mut app, 100, 30).contains("loading the playlist"));
+    app.handle_msg(Msg::PreviewFailed { key: "p1".into() });
+    assert!(render(&mut app, 100, 30).contains("could not load the playlist"));
+    app.handle_msg(key('j'));
+    app.handle_msg(Msg::PlaylistItemsLoaded { rating_key: "p2".into(), tracks: vec![] });
+    assert!(render(&mut app, 100, 30).contains("this playlist is empty"));
+}
+
+#[tokio::test]
 async fn zero_art_pct_hides_the_art_pane() {
     let (mut app, _terminal) = app_with_cover().await;
     app.ui.art_pct = 0;
@@ -127,4 +162,23 @@ async fn cover_and_length_go_when_playback_ends() {
     app.stopped = false;
     terminal.draw(|f| views::draw(f, &mut app)).unwrap();
     assert!(app.art.shown_rect.is_some(), "the cover comes back with the track");
+}
+
+#[tokio::test]
+async fn a_preview_left_before_its_delay_is_asked_for_on_return() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    app.playlists.list.items = (0..3).map(playlist).collect();
+    app.playlists.list.state.select(Some(0));
+    app.playlists.requested_at = Some(std::time::Instant::now());
+    app.tab = Tab::Playlists;
+    app.ui.preview_debounce_ms = 60_000;
+    app.handle_msg(key('j'));
+    app.handle_msg(key('1'));
+    app.handle_msg(Msg::PreviewPlaylist { key: "p1".into(), epoch: 1 });
+    app.ui.preview_debounce_ms = 0;
+    app.handle_msg(key('4'));
+    let asked = sent(&mut plex)
+        .into_iter()
+        .any(|c| matches!(c, PlexCmd::LoadPlaylistPreview { key, .. } if key == "p1"));
+    assert!(asked, "{}", render(&mut app, 100, 30));
 }
