@@ -72,7 +72,7 @@ async fn failed_mpv_start_leaves_no_log_pipe() {
     assert!(took < std::time::Duration::from_secs(3), "took {took:?}");
 
     let ours = format!("mpv-{}-", std::process::id());
-    let left: Vec<_> = std::fs::read_dir(shmc::cache::ensure_cache_dir().expect("cache dir"))
+    let left: Vec<_> = std::fs::read_dir(shmc::cache::try_ensure_cache_dir().expect("cache dir"))
         .expect("cache dir")
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())

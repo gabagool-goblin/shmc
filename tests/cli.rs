@@ -155,6 +155,19 @@ fn check_fails_an_mpv_that_exits_with_an_error() {
 }
 
 #[test]
+fn cache_works_without_a_directory_for_the_logs() {
+    let home = tempfile::tempdir().unwrap();
+    // A file where each directory belongs, so neither can be made private.
+    for parent in ["Library/Logs", "Library/Caches", "state", "cache"] {
+        std::fs::create_dir_all(home.path().join(parent)).unwrap();
+        std::fs::write(home.path().join(parent).join("shmc"), "").unwrap();
+    }
+    let out = shmc(home.path(), "").arg("cache").output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && stdout.contains("album art"), "{out:?}");
+}
+
+#[test]
 fn a_signal_at_the_token_prompt_restores_the_terminal() {
     use std::io::Write;
     let home = tempfile::tempdir().unwrap();
