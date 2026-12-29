@@ -1,5 +1,6 @@
 //! A saved config applied to the running player.
 
+use super::playlist_edit::{open_playlist, queue_with_cursor, with_playlists, writable_app};
 use super::*;
 use ratatui::style::Color;
 use shmc::ui::app::reload::Reload;
@@ -120,4 +121,56 @@ async fn a_new_album_sort_reorders_the_open_artist() {
         .into();
     app.handle_msg(saved("[ui]\nalbum_sort = \"title\"\n", &[]));
     assert_eq!(app.browser.albums.items[0].title, "Embers");
+}
+
+#[tokio::test]
+async fn a_larger_preview_size_loads_the_open_playlist_again() {
+    let (mut app, mut plex) = writable_app().await;
+    let _appearance = AppearanceGuard::new();
+    open_playlist(&mut app, false, 5);
+    let cached = app.playlists.tracks.items.clone();
+    app.playlists.preview_cache.insert("p2".into(), cached);
+    sent(&mut plex);
+    app.handle_msg(saved("[plex]\nallow_writes = true\n[ui]\npreview_tracks = 2000\n", &[]));
+    let asked = last_sent(&mut plex, |c| match c {
+        PlexCmd::LoadPlaylistPreview { key, size } => Some((key, size)),
+        _ => None,
+    });
+    assert_eq!(asked, Some(("p1".to_string(), 2000)));
+    assert!(app.playlists.preview_cache.is_empty());
+}
+
+#[tokio::test]
+async fn turning_writes_off_drops_an_open_question() {
+    for open in ["add", "add Brand New"] {
+        let (mut app, mut plex) = writable_app().await;
+        let _appearance = AppearanceGuard::new();
+        with_playlists(&mut app);
+        queue_with_cursor(&mut app, 3, 0);
+        run_cmd(&mut app, open);
+        app.handle_msg(saved("[plex]\nallow_writes = false\n", &[]));
+        app.handle_msg(key('y'));
+        app.handle_msg(enter());
+        let wrote = sent(&mut plex)
+            .into_iter()
+            .any(|c| matches!(c, PlexCmd::SavePlaylist { .. } | PlexCmd::EditPlaylist(_)));
+        assert!(!wrote, ":{open}");
+    }
+}
+
+#[tokio::test]
+async fn turning_previews_off_closes_the_shown_playlist() {
+    let (mut app, mut plex) = writable_app().await;
+    let _appearance = AppearanceGuard::new();
+    open_playlist(&mut app, false, 5);
+    app.handle_msg(saved("[plex]\nallow_writes = true\n[ui]\npreview_tracks = 0\n", &[]));
+    assert!(app.playlists.tracks.items.is_empty());
+    assert_eq!(app.playlists.focus, PlaylistsCol::List);
+    app.request_playlists();
+    let list = app.playlists.list.items.clone();
+    let epoch = app.playlists.list_epoch;
+    app.handle_msg(Msg::PlaylistsLoaded { epoch, result: Ok(list) });
+    let asked =
+        sent(&mut plex).into_iter().any(|c| matches!(c, PlexCmd::LoadPlaylistPreview { .. }));
+    assert!(!asked, "a preview with previews off");
 }

@@ -458,6 +458,13 @@ impl App {
         self.refresh_playlist_preview(id);
     }
 
+    /// Writes were turned off, and an answer would still send one.
+    pub(super) fn drop_write_questions(&mut self) {
+        self.playlist_edit.picker = None;
+        self.playlist_edit.question = None;
+        self.pending_rating = None;
+    }
+
     pub(super) fn refresh_playlist_preview(&mut self, id: &str) {
         self.playlists.preview_cache.remove(id);
         if self.playlists.tracks_for.as_deref() == Some(id) {
