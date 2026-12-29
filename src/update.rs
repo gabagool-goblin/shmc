@@ -176,6 +176,28 @@ fn expected_hash<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
+const TEMP_PREFIX: &str = ".shmc-update-";
+
+/// An interrupted update leaves its folder; the name holds the pid that made it.
+fn remove_abandoned(parent: &Path) {
+    let Ok(entries) = std::fs::read_dir(parent) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(TEMP_PREFIX)?.split_once('-')?.0.parse::<i32>().ok())
+            .filter(|pid| *pid > 0);
+        // SAFETY: signal 0 only asks whether the process exists.
+        let gone = pid.is_some_and(|pid| {
+            (unsafe { libc::kill(pid, 0) }) == -1
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        });
+        if gone && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -183,7 +205,7 @@ impl TempDir {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
-        let path = parent.join(format!(".shmc-update-{}-{nanos}", std::process::id()));
+        let path = parent.join(format!("{TEMP_PREFIX}{}-{nanos}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::PermissionDenied {
                 anyhow!("{} is not writable", parent.display())
@@ -215,6 +237,7 @@ fn install(tarball: &[u8], sums: &str, target: &str, tag: &str, exe: &Path) -> R
     let real = std::fs::canonicalize(exe)
         .with_context(|| format!("finding the file behind {}", exe.display()))?;
     let dir = real.parent().ok_or_else(|| anyhow!("{} has no folder", real.display()))?;
+    remove_abandoned(dir);
     // The same folder as the binary, so the final rename stays on one filesystem.
     let tmp = TempDir::create_in(dir)?;
     let archive = tmp.0.join(&name);
@@ -313,6 +336,24 @@ mod tests {
         let mode = std::fs::metadata(&exe).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o755);
         assert!(only_exe_left(&exe));
+    }
+
+    #[test]
+    fn an_update_removes_what_an_interrupted_one_left() {
+        let (work, exe) = setup();
+        let bin = exe.parent().unwrap();
+        let mut ended = Command::new("true").spawn().unwrap();
+        ended.wait().unwrap();
+        let abandoned = bin.join(format!(".shmc-update-{}-7", ended.id()));
+        let running = bin.join(format!(".shmc-update-{}-7", std::process::id()));
+        for dir in [&abandoned, &running] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("shmc"), "half").unwrap();
+        }
+        let tar = tarball(work.path(), GOOD, &format!("shmc-{TARGET}"));
+        install(&tar, &sums_for(&tar), TARGET, "9.9.9", &exe).unwrap();
+        assert!(!abandoned.exists());
+        assert!(running.exists(), "another update may still use it");
     }
 
     #[test]
