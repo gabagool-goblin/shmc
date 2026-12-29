@@ -72,20 +72,22 @@ impl Pane {
         }
     }
 
-    pub(super) fn selected_key(&self) -> Option<String> {
+    /// The selected row and its key.
+    pub(super) fn cursor(&self) -> Option<(usize, Option<String>)> {
         let at = match self {
             Pane::Tracks(p) => p.state.selected(),
             Pane::Items(p) => p.state.selected(),
             Pane::Empty => None,
-        };
-        at.and_then(|at| self.keys().get(at).map(|k| k.to_string()))
+        }?;
+        Some((at, self.keys().get(at).map(|k| k.to_string())))
     }
 
-    /// Leaves the cursor alone when no row has the key.
-    pub(super) fn select_key(&mut self, key: Option<&str>) {
-        let Some(at) = key.and_then(|key| self.keys().iter().position(|k| *k == key)) else {
-            return;
-        };
+    /// Selects the same item, or the same place when it is no longer listed.
+    pub(super) fn restore_cursor(&mut self, cursor: Option<(usize, Option<String>)>) {
+        let Some((old, key)) = cursor else { return };
+        let keys = self.keys();
+        let Some(last) = keys.len().checked_sub(1) else { return };
+        let at = keys.iter().position(|k| Some(*k) == key.as_deref()).unwrap_or(old.min(last));
         match self {
             Pane::Tracks(p) => p.state.select(Some(at)),
             Pane::Items(p) => p.state.select(Some(at)),

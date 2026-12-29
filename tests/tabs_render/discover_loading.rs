@@ -245,6 +245,15 @@ async fn an_opened_album_keeps_the_list_behind_it() {
 
 #[tokio::test]
 async fn going_back_from_an_album_shows_the_list_that_arrived_meanwhile() {
+    // The opened album, now with one above it; or played since, so no longer listed.
+    let above = [("a9", "Slow Harbour"), ("a1", "Blue"), ("a2", "Paper Lanterns")];
+    let gone = [("a9", "Slow Harbour"), ("a1", "Blue")];
+    for (newer, cursor) in [(&above[..], 2), (&gone[..], 1)] {
+        back_to_a_newer_list(newer, cursor).await;
+    }
+}
+
+async fn back_to_a_newer_list(newer: &[(&str, &str)], cursor: usize) {
     const NEVER_PLAYED: usize = 2;
     let list = LibraryList::NeverPlayed;
     let reply = |generation, titles: &[(&str, &str)]| {
@@ -253,19 +262,19 @@ async fn going_back_from_an_album_shows_the_list_that_arrived_meanwhile() {
         Msg::Discover(DiscoverMsg::Library { list, generation, start: 0, outcome })
     };
     let (mut app, mut plex) = on_library(NEVER_PLAYED).await;
-    app.handle_msg(reply(0, &[("a1", "Paper Lanterns")]));
+    app.handle_msg(reply(0, &[("a1", "Blue"), ("a2", "Paper Lanterns")]));
     app.handle_msg(key('1'));
     app.discover.library.age(list, 600);
     sent(&mut plex);
     app.handle_msg(key('2'));
     let generation = library_requests(&mut plex)[0].1;
-    app.handle_msg(key('l'));
+    keys(&mut app, "lj");
     app.handle_msg(enter());
     let outcome = album_tracks(4);
-    app.handle_msg(Msg::Discover(DiscoverMsg::Opened { key: "a1".into(), outcome }));
-    app.handle_msg(reply(generation, &[("a9", "Slow Harbour"), ("a1", "Paper Lanterns")]));
+    app.handle_msg(Msg::Discover(DiscoverMsg::Opened { key: "a2".into(), outcome }));
+    app.handle_msg(reply(generation, newer));
     assert_eq!(app.discover.tracks().len(), 4, "the album stays open");
     app.handle_msg(key_code(KeyCode::Esc));
     let Pane::Items(pane) = &app.discover.pane else { panic!("no albums") };
-    assert_eq!((pane.items.len(), pane.state.selected()), (2, Some(1)));
+    assert_eq!((pane.items.len(), pane.state.selected()), (newer.len(), Some(cursor)));
 }
