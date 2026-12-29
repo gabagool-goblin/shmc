@@ -34,8 +34,17 @@ impl TrackReport {
         }
     }
 
+    fn length(&self) -> f64 {
+        self.duration_ms as f64 / 1000.0
+    }
+
     fn counts_after(&self) -> f64 {
-        COUNTS_AFTER.min(self.duration_ms as f64 / 1000.0 * 0.9)
+        COUNTS_AFTER.min(self.length() * 0.9)
+    }
+
+    /// mpv repeats one track by seeking to its start, without ending the file.
+    fn restarts_at(&self, pos: f64) -> bool {
+        pos < self.last_pos && pos <= MAX_STEP && self.last_pos + MAX_STEP >= self.length()
     }
 
     fn live_state(&self) -> PlayState {
@@ -77,9 +86,18 @@ impl App {
     }
 
     pub(super) fn report_position(&mut self, pos: f64) {
+        let repeats = self.loop_file;
         let Some(r) = self.report.as_mut() else {
             return;
         };
+        if repeats && r.restarts_at(pos) {
+            let done = r.started.then(|| r.report(PlayState::Stopped, r.length()));
+            (r.played, r.last_pos, r.started, r.next_beat) = (0.0, pos, false, 0.0);
+            if let Some(report) = done {
+                self.send_report(report);
+            }
+            return;
+        }
         let step = pos - r.last_pos;
         r.last_pos = pos;
         let mut due = None;
@@ -126,7 +144,7 @@ impl App {
             return;
         };
         if r.started {
-            let pos = if reason == "eof" { r.duration_ms as f64 / 1000.0 } else { r.last_pos };
+            let pos = if reason == "eof" { r.length() } else { r.last_pos };
             self.send_report(r.report(PlayState::Stopped, pos));
         }
     }

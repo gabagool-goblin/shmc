@@ -154,3 +154,18 @@ async fn shutdown_and_finishing_stop_a_started_track_only() {
         assert_eq!(states(&drain(&mut rx)), [(PlayState::Stopped, 31)]);
     }
 }
+
+/// mpv repeats one track by seeking to its start, without ending the file.
+#[tokio::test]
+async fn each_pass_of_a_repeated_track_counts() {
+    let (mut app, mut rx) = loaded().await;
+    app.loop_file = true;
+    app.queue.items[1].duration_ms = Some(60_000);
+    app.handle_msg(Msg::Mpv(MpvEvent::FileLoaded));
+    play(&mut app, 0, 59);
+    drain(&mut rx);
+    play(&mut app, 0, 29);
+    assert_eq!(states(&drain(&mut rx)), [(PlayState::Stopped, 60)]);
+    play(&mut app, 30, 31);
+    assert_eq!(states(&drain(&mut rx)), [(PlayState::Playing, 30)]);
+}
