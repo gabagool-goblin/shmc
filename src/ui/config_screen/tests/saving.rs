@@ -244,3 +244,37 @@ fn the_status_names_only_settings_that_were_saved() {
     save_then(&mut screen, 't');
     assert!(!screen.status.contains("plex.server"), "{}", screen.status);
 }
+
+/// A typed value can repair a bad one, so the writer alone would accept the file.
+#[test]
+fn a_file_with_a_bad_value_is_never_saved_over() {
+    for asked in [false, true] {
+        let (_dir, path, mut screen) =
+            changed_on_both_sides(["c", "fake-a", "3"], ["b", "fake-b", "8"]);
+        let broken = plex_text(["b", "fake-b", "8"]) + "[ui]\nscrolloff = \"many\"\n";
+        for answer in ['o', 't'] {
+            if asked {
+                std::fs::write(&path, plex_text(["b", "fake-b", "8"])).unwrap();
+                screen.save();
+                assert!(screen.conflict_ask.is_some(), "{}", screen.status);
+            }
+            std::fs::write(&path, &broken).unwrap();
+            if asked {
+                press(&mut screen, answer);
+            } else {
+                screen.save();
+            }
+            assert!(std::fs::read_to_string(&path).unwrap() == broken, "{answer}, {asked}");
+            assert!(screen.dirty() && screen.status_error, "{}", screen.status);
+            assert!(screen.status.contains("(line "), "{}", screen.status);
+        }
+    }
+}
+
+#[test]
+fn the_status_leaves_out_settings_changed_elsewhere() {
+    let (_dir, path, mut screen) = screen_with_an_edit();
+    append(&path, "[mpv]\nvolume = 40\n");
+    assert!(screen.save(), "{}", screen.status);
+    assert!(!screen.status.contains("mpv.volume"), "{}", screen.status);
+}
