@@ -300,13 +300,18 @@ impl Screen {
             .unwrap_or(false)
     }
 
+    /// For display: an empty value is a word.
     fn value(&self, setting: &Setting) -> String {
-        self.cfg
-            .setting_rows()
-            .into_iter()
-            .find(|row| row.key == setting.key)
-            .map(|row| row.current)
-            .unwrap_or_default()
+        self.values().remove(setting.key).map(|row| row.current).unwrap_or_default()
+    }
+
+    /// For editing. A secret comes back in the clear.
+    fn raw_value(&self, setting: &Setting) -> String {
+        match crate::setup::get_by_key(&self.cfg, setting.key) {
+            Some(toml::Value::String(text)) => text,
+            // An unset colour or symbol: the theme's.
+            _ => self.value(setting),
+        }
     }
 
     fn unused_because(
