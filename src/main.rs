@@ -5,7 +5,7 @@ use shmc::lifecycle::{self, Outcome};
 use shmc::ui::{self, Msg};
 use shmc::{config, plex, setup};
 use std::ffi::OsString;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 mod cli;
@@ -16,9 +16,14 @@ mod ui_loop;
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("shmc: {e:#}");
+        to_stderr(&format!("shmc: {e:#}"));
         std::process::exit(1);
     }
+}
+
+/// `eprintln!` panics once the terminal is gone.
+fn to_stderr(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 fn run() -> Result<()> {
@@ -90,9 +95,8 @@ fn run() -> Result<()> {
                 let mut terminal = ui::term::setup()?;
                 let mut screen = ui::config_screen::Screen::new(config_path.clone(), cfg);
                 let result = screen.run(&mut terminal);
-                ui::term::restore(&mut terminal)?;
-                result?;
-                return Ok(());
+                let restored = ui::term::restore(terminal);
+                return result.and(restored);
             }
         }
     }
@@ -176,8 +180,8 @@ fn run() -> Result<()> {
         ui::term::install_panic_hook();
         let mut terminal = ui::term::setup()?;
         let result = ui_loop::run(&mut terminal, &mut started, &config_path, config_stamp);
-        ui::term::restore(&mut terminal)?;
-        result
+        let restored = ui::term::restore(terminal);
+        result.and_then(|end| restored.map(|()| end))
     })();
 
     rt.block_on(started.mpv.shutdown());
@@ -192,9 +196,12 @@ fn run() -> Result<()> {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     });
 
-    let outcome = Outcome::of(result?, *signals.borrow());
+    let outcome = match (result, *signals.borrow()) {
+        (Err(_), Some(n)) => Outcome::Signal(n),
+        (result, signal) => Outcome::of(result?, signal),
+    };
     if let Some(message) = outcome.message() {
-        eprintln!("{message}");
+        to_stderr(message);
     }
     if outcome != Outcome::Clean {
         std::process::exit(outcome.exit_code());

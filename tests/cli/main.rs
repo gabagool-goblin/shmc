@@ -4,6 +4,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod player;
+
 #[test]
 fn log_into_closed_pipe_exits_quietly() {
     let home = tempfile::tempdir().unwrap();

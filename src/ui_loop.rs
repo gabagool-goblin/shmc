@@ -1,7 +1,7 @@
 //! The UI loop: applies messages, paces painting and drives cava.
 
 use crate::start::Started;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use shmc::config::watch::Stamp;
 use shmc::lifecycle::UiEnd;
 use shmc::playback;
@@ -133,6 +133,7 @@ pub fn run(
     let mut last_draw = Instant::now();
     let mut draw_due = last_draw;
     let mut last_slow_log: Option<Instant> = None;
+    let mut draw_error = None;
 
     while let Some(msg) = started.msg_rx.blocking_recv() {
         let mut redraw = Redraw::default();
@@ -195,7 +196,10 @@ pub fn run(
         app.art.emitted = false;
         let drawn = Instant::now();
         draw_due = next_draw(draw_due, drawn, frame_budget);
-        terminal.draw(|f| ui::views::draw(f, &mut app))?;
+        if let Err(e) = terminal.draw(|f| ui::views::draw(f, &mut app)) {
+            draw_error = Some(e);
+            break;
+        }
         last_draw = Instant::now();
         let took = last_draw.duration_since(drawn);
         if slow_draw(took, last_slow_log, last_draw) {
@@ -221,11 +225,14 @@ pub fn run(
         }
     }
     app.finish_reporting();
-    let all_sent = app.finish_playlist_edits(&mut started.msg_rx, Duration::from_secs(2));
     if let Some(path) = &queue_file {
         app.save_queue(path);
     }
-    Ok(match UiEnd::from_state(app.should_quit, app.mpv_exited) {
+    let all_sent = app.finish_playlist_edits(&mut started.msg_rx, Duration::from_secs(2));
+    if let Some(e) = draw_error {
+        return Err(e).context("drawing to the terminal");
+    }
+    Ok(match UiEnd::from_state(app.should_quit, app.mpv_exited, app.keyboard_lost) {
         UiEnd::Quit if !all_sent => UiEnd::ChangesLeft,
         end => end,
     })

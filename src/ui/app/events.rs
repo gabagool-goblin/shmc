@@ -30,6 +30,10 @@ impl App {
             }
             Msg::Paste(text) => self.handle_paste(text),
             Msg::Quit => self.should_quit = true,
+            Msg::KeyboardLost => {
+                self.keyboard_lost = true;
+                self.should_quit = true;
+            }
             Msg::ConfigRead(read) => self.config_read(*read),
             Msg::Resize => {
                 self.art.shown_rect = None;

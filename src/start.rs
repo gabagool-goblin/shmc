@@ -170,11 +170,11 @@ fn ui_msg(ev: crossterm::event::Event) -> Option<Msg> {
 }
 
 fn spawn_keyboard_thread(tx: UnboundedSender<Msg>) {
-    struct QuitIfPanicking(UnboundedSender<Msg>);
-    impl Drop for QuitIfPanicking {
+    struct EndIfPanicking(UnboundedSender<Msg>);
+    impl Drop for EndIfPanicking {
         fn drop(&mut self) {
             if std::thread::panicking() {
-                let _ = self.0.send(Msg::Quit);
+                let _ = self.0.send(Msg::KeyboardLost);
             }
         }
     }
@@ -182,13 +182,13 @@ fn spawn_keyboard_thread(tx: UnboundedSender<Msg>) {
     std::thread::Builder::new()
         .name(ui::term::KEYBOARD_THREAD.into())
         .spawn(move || {
-            let guard = QuitIfPanicking(tx.clone());
+            let guard = EndIfPanicking(tx.clone());
             loop {
                 let ev = match crossterm::event::read() {
                     Ok(ev) => ev,
                     Err(e) => {
                         tracing::error!("reading the keyboard failed: {e}");
-                        let _ = tx.send(Msg::Quit);
+                        let _ = tx.send(Msg::KeyboardLost);
                         break;
                     }
                 };
