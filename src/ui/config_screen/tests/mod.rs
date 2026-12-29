@@ -479,6 +479,23 @@ fn diagnostics_end_shows_last_screen() {
 }
 
 #[test]
+fn wrapped_checks_scroll_to_the_end() {
+    let mut screen = ctx();
+    screen.tab = Tab::Diagnostics;
+    let long = doctor::Entry::ok(format!("{}LAST", "a long check ".repeat(40)));
+    screen.report =
+        Some(Report { settings: vec![long.clone(), long.clone(), long], ..Default::default() });
+    for (w, h) in [(44, 14), (80, 14), (100, 30)] {
+        frame(&mut screen, w, h);
+        screen.handle(key(KeyCode::End)).expect("end");
+        let summary = screen.report.as_ref().unwrap().summary();
+        let text = frame(&mut screen, w, h);
+        assert!(text.contains(summary.split(',').next().unwrap()), "{w}x{h}:\n{text}");
+        assert!(text.contains("LAST"), "{w}x{h}:\n{text}");
+    }
+}
+
+#[test]
 fn help_pane_shows_what_value_changes_from() {
     let mut screen = ctx();
     screen.cfg.ui.art_pct = 55;
