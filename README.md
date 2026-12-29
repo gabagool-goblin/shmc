@@ -99,7 +99,7 @@ The default install location is `~/.local/bin`. Set a different location with `i
 curl -fsSL https://raw.githubusercontent.com/gabagool-goblin/shmc/main/scripts/install.sh | sh -s -- --version 0.1.0
 ```
 
-From an existing checkout, the installer builds the local source:
+From an existing checkout, the installer builds the local source, unless `--version` is given:
 
 ```sh
 git clone https://github.com/gabagool-goblin/shmc
