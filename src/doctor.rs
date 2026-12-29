@@ -5,6 +5,7 @@ use crate::playback::cava;
 use crate::plex::sonic::Features;
 use crate::plex::PlexClient;
 use crate::redact::escape_field;
+use std::io::IsTerminal;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,12 +89,6 @@ fn line(entry: &Entry, check: bool) -> String {
     format!("  {symbol}{}\n", entry.text)
 }
 
-pub async fn run(cfg: &Config, config_path: &Path) -> i32 {
-    let report = collect(cfg, config_path, true).await;
-    print!("{}", report.render("shmc config --check"));
-    i32::from(report.failures > 0)
-}
-
 pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> Report {
     let mut b = Builder::default();
 
@@ -144,7 +139,7 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
                 .to_string(),
         );
     }
-    for problem in cfg.ui.enum_problems() {
+    for problem in cfg.value_problems() {
         b.setting_warn(problem);
     }
     let text = std::fs::read_to_string(config_path).unwrap_or_default();
@@ -209,15 +204,29 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
             for s in &sections {
                 b.ok(format!("music library: \"{}\" (section {})", s.title, escape_field(&s.key)));
             }
+            let chosen = &cfg.plex.music_section;
+            if !chosen.is_empty() && !sections.iter().any(|s| s.key == *chosen) {
+                b.fail("plex.music_section is not one of the server's music libraries");
+            }
         }
         Err(e) => b.fail(format!("could not list libraries: {e:#}")),
     }
 
     b.section("playback");
     match tokio::process::Command::new(&cfg.mpv.path).arg("--version").output().await {
-        Ok(out) => {
+        Ok(out) if out.status.success() => {
             let v = String::from_utf8_lossy(&out.stdout);
             b.ok(format!("mpv found: {}", v.lines().next().unwrap_or("?")));
+        }
+        Ok(out) => {
+            let error = String::from_utf8_lossy(&out.stderr);
+            let error = error.lines().next().map(|l| format!(": {}", escape_field(l)));
+            b.fail(format!(
+                "mpv cannot run at {}: {}{}",
+                cfg.mpv.path,
+                out.status,
+                error.unwrap_or_default()
+            ));
         }
         Err(e) => b.fail(format!("mpv cannot run at {}: {e}", cfg.mpv.path)),
     }
@@ -259,6 +268,11 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
 
     if with_terminal {
         b.section("terminal");
+        // The query goes to stdout, so in a file it would be part of the report.
+        if !std::io::stdout().is_terminal() {
+            b.warn("image protocol not checked: the output is not a terminal");
+            return b.finish();
+        }
         match ratatui_image::picker::Picker::from_query_stdio() {
             Ok(p) => b.ok(format!("image protocol: {:?}", p.protocol_type())),
             Err(e) => b.warn(format!("protocol query failed ({e}); album art may be unavailable")),
@@ -535,6 +549,59 @@ mod tests {
         assert_eq!(config_warnings(&bad), config_warnings(&clean) + 1);
         let text = bad.render("shmc checks");
         assert!(text.contains("ui.header") && !text.contains("SECRET"), "{text}");
+    }
+
+    #[test]
+    fn a_value_its_setting_does_not_allow_warns_naming_the_key() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let named = |text: &str| {
+            let cfg = Config::parse(text).unwrap();
+            let report = rt.block_on(collect(&cfg, Path::new("/nonexistent/shmc.toml"), false));
+            let warns = report.settings.into_iter().filter(|e| e.severity == Severity::Warn);
+            warns.map(|e| e.text).filter(|t| t.contains(" must be ")).collect::<Vec<_>>()
+        };
+        let bad = [
+            ("ui.rating_style", "\"SECRET\""),
+            ("ui.album_sort", "\"SECRET\""),
+            ("ui.visualizer_mode", "\"SECRET\""),
+            ("ui.visualizer_pct", "101"),
+            ("album_art.backend", "\"Kitty\""),
+            ("mpv.volume", "130"),
+        ];
+        for (key, value) in bad {
+            let problems = named(&format!("{key} = {value}\n"));
+            assert_eq!(problems.len(), 1, "{key}: {problems:?}");
+            assert!(
+                problems[0].starts_with(key) && !problems[0].contains("SECRET"),
+                "{problems:?}"
+            );
+        }
+        assert!(named("ui.album_sort = \"Year_Desc\"\nui.visualizer_anchor = \"Bar\"\n").is_empty());
+        assert!(named("").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_library_the_server_does_not_have_fails() {
+        let (server, _) = crate::plex::testing::serve_pages(|_, _, _| {
+            Some(
+                "<MediaContainer><Directory type=\"artist\" key=\"3\" title=\"Music\"/>\
+                 </MediaContainer>"
+                    .into(),
+            )
+        })
+        .await;
+        let mut cfg = Config::default();
+        cfg.plex.server = server;
+        cfg.plex.token = "faketoken".into();
+        cfg.cava.enabled = false;
+        let mut failures = Vec::new();
+        for section in ["", "3", "9"] {
+            cfg.plex.music_section = section.into();
+            let report = collect(&cfg, Path::new("/nonexistent/shmc.toml"), false).await;
+            failures.push(report.failures);
+        }
+        assert_eq!(failures[1], failures[0]);
+        assert_eq!(failures[2], failures[0] + 1);
     }
 
     #[test]

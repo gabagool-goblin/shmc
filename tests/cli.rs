@@ -86,6 +86,9 @@ fn shmc(home: &Path, config: &str) -> Command {
     cmd
 }
 
+const NOTHING_TO_START: &str = "[plex]\nserver = \"http://127.0.0.1:1\"\ntoken = \"faketoken\"\n\
+     [cava]\nenabled = false\n[mpv]\npath = \"false\"\n";
+
 /// Both ends of a new terminal: the one a person types into, and the program's.
 fn terminal() -> (std::fs::File, OwnedFd) {
     let (mut master, mut slave) = (0, 0);
@@ -111,6 +114,44 @@ fn is_raw(tty: &OwnedFd) -> bool {
         assert_eq!(libc::tcgetattr(tty.as_raw_fd(), &mut mode), 0);
         mode.c_lflag & libc::ICANON == 0
     }
+}
+
+#[test]
+fn check_into_a_closed_pipe_exits_quietly() {
+    let home = tempfile::tempdir().unwrap();
+    let mut child = shmc(home.path(), NOTHING_TO_START)
+        .args(["config", "--check"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(1), "the server cannot be reached");
+}
+
+#[test]
+fn check_into_a_file_has_no_terminal_codes() {
+    let home = tempfile::tempdir().unwrap();
+    let (_typed, tty) = terminal();
+    let out = shmc(home.path(), NOTHING_TO_START)
+        .args(["config", "--check"])
+        .stdin(tty)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&out.stdout);
+    assert!(report.contains("plex server") && !report.contains('\u{1b}'), "{report:?}");
+}
+
+#[test]
+fn check_fails_an_mpv_that_exits_with_an_error() {
+    let home = tempfile::tempdir().unwrap();
+    let out = shmc(home.path(), NOTHING_TO_START).args(["config", "--check"]).output().unwrap();
+    let report = String::from_utf8_lossy(&out.stdout);
+    let line = report.lines().find(|l| l.contains("mpv") && l.contains("at false"));
+    assert!(line.is_some_and(|l| l.contains('✘')), "{report}");
 }
 
 #[test]

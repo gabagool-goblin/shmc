@@ -187,18 +187,6 @@ impl UiConfig {
         self.mode_flags.eq_ignore_ascii_case("words")
     }
 
-    /// Names the keys, never the values.
-    pub fn enum_problems(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        if !["bar", "gap"].contains(&self.visualizer_anchor.as_str()) {
-            out.push("ui.visualizer_anchor is not bar or gap; using gap".to_string());
-        }
-        if !["full", "compact"].iter().any(|v| self.header.eq_ignore_ascii_case(v)) {
-            out.push("ui.header is not full or compact; using full".to_string());
-        }
-        out
-    }
-
     pub fn effective_column_weights(&self) -> [u32; 3] {
         let w = if column_weights_problem(&self.column_weights).is_none() {
             &self.column_weights[..]
