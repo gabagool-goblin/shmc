@@ -69,7 +69,7 @@
 | `src/start.rs`, `ui_loop.rs` | Starting Plex, mpv, cava and the keyboard thread; the UI loop |
 | `src/lifecycle.rs` | How a run ends: exit status, the last message, signals |
 | `src/config/` | Schema and defaults (`mod.rs`, with `ui.rs`, `theme.rs` and `cava.rs` for their sections); paths (`paths.rs`); reading and writing the file (`file.rs`); the settings list (`settings.rs`) |
-| `src/inventory.rs` | Every setting described once, for the config screen; `every_setting_is_described` keeps it in step with the schema |
+| `src/inventory/` | Every setting described once (`settings.rs` is the table), for the config screen; `every_setting_is_described` keeps it in step with the schema |
 | `src/setup.rs` | Setup wizard and `set_by_key` |
 | `src/doctor.rs` | The `shmc config --check` checks |
 | `src/cache.rs` | Private dirs and files |
@@ -81,7 +81,7 @@
 | `src/ui/playlist_load.rs` | A playlist replace, streamed page by page |
 | `src/ui/views.rs` | Rendering |
 | `src/ui/keymap.rs` | The one keybinding registry; Help is generated from it |
-| `src/ui/config_screen/` | The config screen (`text_input.rs` is its line editor) |
+| `src/ui/config_screen/` | The config screen, drawn by `draw/`; `src/ui/text_input.rs` is its line editor |
 | `src/ui/theme.rs`, `themes.rs` | Colour accessors; built-in themes from `themes/*.toml` |
 | `src/ui/scroll.rs`, `scrollbar.rs` | List scrolling (`ScrollStore`) and the custom scrollbar |
 | `src/ui/filter.rs`, `icons.rs` | The list filter; the glyph sets for `ui.icons` |
