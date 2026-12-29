@@ -1,4 +1,7 @@
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 #[test]
 fn log_into_closed_pipe_exits_quietly() {
@@ -68,4 +71,69 @@ fn update_refuses_a_build_the_release_workflow_did_not_make() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("release workflow"), "{stderr}");
+}
+
+/// `shmc --config <home>/config.toml` with every directory of its own under `home`.
+fn shmc(home: &Path, config: &str) -> Command {
+    let path = home.join("config.toml");
+    std::fs::write(&path, config).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_shmc"));
+    cmd.arg("--config").arg(path);
+    cmd.env("HOME", home)
+        .env("XDG_STATE_HOME", home.join("state"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("TERM", "xterm-256color");
+    cmd
+}
+
+/// Both ends of a new terminal: the one a person types into, and the program's.
+fn terminal() -> (std::fs::File, OwnedFd) {
+    let (mut master, mut slave) = (0, 0);
+    // SAFETY: both pointers are valid for the call, and the null ones are allowed.
+    let made = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(made, 0);
+    // SAFETY: openpty returned two open descriptors that nothing else owns.
+    unsafe { (std::fs::File::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) }
+}
+
+fn is_raw(tty: &OwnedFd) -> bool {
+    // SAFETY: `mode` is only read after tcgetattr filled it.
+    unsafe {
+        let mut mode = std::mem::zeroed::<libc::termios>();
+        assert_eq!(libc::tcgetattr(tty.as_raw_fd(), &mut mode), 0);
+        mode.c_lflag & libc::ICANON == 0
+    }
+}
+
+#[test]
+fn a_signal_at_the_token_prompt_restores_the_terminal() {
+    use std::io::Write;
+    let home = tempfile::tempdir().unwrap();
+    let (mut typed, tty) = terminal();
+    let mut child = shmc(home.path(), "")
+        .arg("setup")
+        .stdin(tty.try_clone().unwrap())
+        .stdout(tty.try_clone().unwrap())
+        .stderr(tty.try_clone().unwrap())
+        .spawn()
+        .unwrap();
+    typed.write_all(b"2\nhttp://127.0.0.1:1\n").unwrap();
+
+    let started = Instant::now();
+    while !is_raw(&tty) {
+        assert!(started.elapsed() < Duration::from_secs(10), "no token prompt");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // SAFETY: the child is still ours to signal: it has not been waited for.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    assert_eq!(child.wait().unwrap().code(), Some(128 + libc::SIGTERM));
+    assert!(!is_raw(&tty), "the shell would come back without echo");
 }
