@@ -33,10 +33,12 @@ pub fn setup() -> Result<Term> {
     }
 }
 
-/// [`restore_raw`] if `setup` has run and `restore` has not.
+/// [`restore_raw`] if `setup` has run and `restore` has not; a prompt only sets raw mode.
 pub fn restore_if_active() {
     if ACTIVE.swap(false, Ordering::SeqCst) {
         restore_raw();
+    } else if crossterm::terminal::is_raw_mode_enabled().unwrap_or(false) {
+        let _ = crossterm::terminal::disable_raw_mode();
     }
 }
 
