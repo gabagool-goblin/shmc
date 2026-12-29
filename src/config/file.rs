@@ -182,6 +182,10 @@ fn write_private(path: &Path, body: &str) -> Result<()> {
         .with_context(|| format!("writing {}", target.display()))
 }
 
+const NEW_FILE_HEADER: &str =
+    "# shmc configuration: settings left out keep their defaults ('shmc config --list')\n\
+     # Holds your Plex token: keep it private (chmod 600).\n\n";
+
 impl Config {
     pub fn load(path: &PathBuf) -> Result<Self> {
         if !path.exists() {
@@ -213,44 +217,29 @@ impl Config {
         toml::from_str(text).map_err(|e| toml_error(&e, text))
     }
 
-    /// Edits an existing file with [`Config::save_changes`]; writes a missing one in full.
+    /// [`Config::save_changes`] against what the file holds now.
     pub fn save(&self, path: &Path) -> Result<()> {
-        if !path.exists() {
-            return self.save_full(path);
-        }
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let on_disk = Self::parse(&text)?;
+        let on_disk =
+            if path.exists() { Self::read(&path.to_path_buf())? } else { Self::default() };
         self.save_changes(path, &on_disk)
-    }
-
-    fn save_full(&self, path: &Path) -> Result<()> {
-        if let Some(dir) = path.parent() {
-            if !dir.as_os_str().is_empty() {
-                ensure_config_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
-            }
-        }
-        // Not `unwrap_or_default()`: that would write just the header, wiping
-        // `plex.server` and `plex.token`.
-        let serialised = toml::to_string_pretty(self).context("serialising the config")?;
-        let body = format!(
-            "# shmc configuration — written by `shmc setup`\n\
-             # Holds your Plex token: keep it private (chmod 600).\n\
-             \n\
-             {serialised}"
-        );
-        write_private(path, &body)
     }
 
     /// Write only what differs from `baseline`, keeping comments, order, unknown
     /// keys and edits made elsewhere. A file that does not parse is left alone.
+    /// A new file gets what differs from the defaults, whatever the baseline.
     pub fn save_changes(&self, path: &Path, baseline: &Config) -> Result<()> {
         use toml_edit::DocumentMut;
-        if !path.exists() {
-            return self.save_full(path);
-        }
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let defaults = Self::default();
+        let (header, text, baseline) = if path.exists() {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            ("", text, baseline)
+        } else {
+            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                ensure_config_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
+            }
+            (NEW_FILE_HEADER, String::new(), &defaults)
+        };
         // The parse error quotes the offending line, which can be the token.
         let mut doc = text
             .parse::<DocumentMut>()
@@ -266,7 +255,7 @@ impl Config {
         for key in removed {
             remove_from_document(&mut doc, key);
         }
-        write_private(path, &doc.to_string())
+        write_private(path, &format!("{header}{doc}"))
     }
 
     pub fn changed_keys(&self, baseline: &Config) -> Vec<String> {
@@ -345,6 +334,31 @@ mod tests {
         assert!(shared_config_warning(&path).is_some_and(|w| w.contains("644")));
         set(0o600).unwrap();
         assert_eq!(shared_config_warning(&path), None);
+    }
+
+    #[test]
+    fn a_new_file_holds_only_what_differs_from_the_defaults() {
+        let (_tmp, path) = scratch("config");
+        let mut cfg = Config::default();
+        cfg.plex.server = "http://x:32400".into();
+        cfg.plex.token = "faketoken".into();
+        cfg.ui.art_pct = 55;
+        cfg.save_changes(&path, &Config::default()).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# "), "{text}");
+        let settings: Vec<&str> =
+            text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        assert_eq!(
+            settings,
+            [
+                "[plex]",
+                "server = \"http://x:32400\"",
+                "token = \"faketoken\"",
+                "[ui]",
+                "art_pct = 55"
+            ]
+        );
     }
 
     #[test]
