@@ -19,13 +19,20 @@ pub fn try_ensure_cache_dir() -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// The chmod tightens an existing directory, which keeps its old mode.
+/// Read back, because some filesystems accept the chmod and ignore it.
 pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        if std::fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{} cannot be made private", dir.display()),
+            ));
+        }
+        Ok(())
     }
     #[cfg(not(unix))]
     std::fs::create_dir_all(dir)
@@ -53,7 +60,7 @@ pub fn open_private(path: &Path, append: bool) -> std::io::Result<File> {
         opts.mode(0o600);
     }
     let file = opts.open(path)?;
-    let _ = set_private(path);
+    set_private(path)?;
     Ok(file)
 }
 
@@ -375,6 +382,14 @@ mod tests {
         let run = private_run_dir().expect("create the run dir");
         assert_eq!(Some(run.clone()), dir().map(|dir| dir.join("run")));
         assert_eq!(mode(&run), 0o700, "the mpv socket's directory must be private");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_made_private_is_not_opened() {
+        // SAFETY: always succeeds.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(open_private(Path::new("/dev/null"), true).is_err());
+        }
     }
 
     #[cfg(unix)]

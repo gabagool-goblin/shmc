@@ -61,12 +61,7 @@ pub fn usable_log_dir() -> Option<PathBuf> {
 }
 
 fn first_private(dirs: [Option<PathBuf>; 2]) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    dirs.into_iter().flatten().find(|dir| {
-        // Some filesystems accept the chmod and ignore it.
-        crate::cache::ensure_private_dir(dir).is_ok()
-            && std::fs::metadata(dir).is_ok_and(|m| m.permissions().mode() & 0o077 == 0)
-    })
+    dirs.into_iter().flatten().find(|dir| crate::cache::ensure_private_dir(dir).is_ok())
 }
 
 #[cfg(test)]
