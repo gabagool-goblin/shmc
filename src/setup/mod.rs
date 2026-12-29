@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::plex::account::{self, PlexTv};
-use crate::plex::PlexClient;
+use crate::plex::{PlexClient, Section};
 use crate::redact::shown_server;
 
 mod keys;
@@ -44,9 +44,13 @@ pub async fn interactive(path: &PathBuf, existing: Option<Config>) -> Result<Con
             _ => println!("  1 or 2"),
         }
     };
-    let (server, token, answered) = if signing_in {
+    let (server, token, libraries) = if signing_in {
         let (server, token) = sign_in(path).await?;
-        (server, token, true)
+        let libraries = questions::music_libraries(&server, &token).await;
+        if libraries.is_none() {
+            println!("  ! could not list the music libraries; choose one in 'shmc config'");
+        }
+        (server, token, libraries)
     } else {
         typed(existing.as_ref()).await?
     };
@@ -54,20 +58,13 @@ pub async fn interactive(path: &PathBuf, existing: Option<Config>) -> Result<Con
     // Against what the file held, so only the answers that changed are written.
     let baseline = existing.clone().unwrap_or_default();
     let mut cfg = existing.unwrap_or_default();
-    if answered {
-        match questions::music_libraries(&server, &token).await {
-            Some(libraries) if libraries.is_empty() => {
-                println!("  ! this server has no music library");
-            }
-            Some(libraries) => questions::ask_library(
-                &mut cfg,
-                &libraries,
-                &mut io::stdin().lock(),
-                &mut io::stdout(),
-            )?,
-            None => println!("  ! could not list the music libraries; choose one in 'shmc config'"),
-        }
-    }
+    questions::choose_library(
+        &mut cfg,
+        &server,
+        libraries.as_deref(),
+        &mut io::stdin().lock(),
+        &mut io::stdout(),
+    )?;
     questions::ask_opt_ins(&mut cfg, &mut io::stdin().lock(), &mut io::stdout())?;
     cfg.plex.server = server;
     cfg.plex.token = token;
@@ -82,7 +79,16 @@ pub async fn interactive(path: &PathBuf, existing: Option<Config>) -> Result<Con
     Config::load(path)
 }
 
-async fn typed(existing: Option<&Config>) -> Result<(String, String, bool)> {
+/// The server's machine id, version and music libraries.
+async fn check(server: &str, token: &str) -> Result<(String, String, Vec<Section>)> {
+    let client = PlexClient::new(server, token);
+    let (machine, version) = client.identity().await?;
+    // Plex answers `/identity` whatever the token is.
+    Ok((machine, version, client.music_sections().await?))
+}
+
+/// No libraries when the check failed and the answers are saved anyway.
+async fn typed(existing: Option<&Config>) -> Result<(String, String, Option<Vec<Section>>)> {
     let d_server = existing.map(|c| c.plex.server.as_str()).filter(|s| !s.is_empty());
     let d_token = existing.map(|c| c.plex.token.as_str()).filter(|s| !s.is_empty());
     println!();
@@ -99,12 +105,11 @@ async fn typed(existing: Option<&Config>) -> Result<(String, String, bool)> {
 
     print!("checking {} ... ", shown_server(&server));
     io::stdout().flush().ok();
-    let client = PlexClient::new(&server, &token);
-    let answered = match client.identity().await {
-        Ok((machine, version)) => {
+    let libraries = match check(&server, &token).await {
+        Ok((machine, version, libraries)) => {
             println!("ok");
             println!("  Plex Media Server {version} ({})", crate::doctor::short_id(&machine));
-            true
+            Some(libraries)
         }
         Err(e) => {
             println!("failed");
@@ -112,10 +117,10 @@ async fn typed(existing: Option<&Config>) -> Result<(String, String, bool)> {
             if !confirm("Save this config anyway?", false)? {
                 bail!("setup cancelled; nothing was written");
             }
-            false
+            None
         }
     };
-    Ok((server, token, answered))
+    Ok((server, token, libraries))
 }
 
 fn client_id_beside(path: &Path) -> Result<String> {
@@ -206,6 +211,20 @@ async fn connect(server: account::Server) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_wrong_token_fails_the_check() {
+        let (server, _, _) = crate::plex::testing::serve_full(|line| {
+            if line.contains("/identity") {
+                (200, "<MediaContainer machineIdentifier=\"abc\" version=\"1.0\"/>".into())
+            } else {
+                (401, String::new())
+            }
+        })
+        .await;
+        let error = check(&server, "faketoken").await.unwrap_err();
+        assert!(format!("{error:#}").contains("token"), "{error:#}");
+    }
 
     #[test]
     fn a_first_sign_in_creates_the_config_dir() {
