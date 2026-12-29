@@ -363,6 +363,7 @@ pub enum ListRef {
 
 pub struct App {
     pub should_quit: bool,
+    pub keyboard_lost: bool,
     /// mpv went away on its own, not because shmc quit.
     pub mpv_exited: bool,
     pub tab: Tab,
@@ -498,6 +499,7 @@ impl App {
         let (keymap, key_problems) = Keymap::from_table(keys);
         let mut app = Self {
             should_quit: false,
+            keyboard_lost: false,
             mpv_exited: false,
             tab: Tab::Queue,
             help_prev: Tab::Queue,

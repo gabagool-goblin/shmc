@@ -1,0 +1,241 @@
+//! The player in a terminal of its own, with real mpv and a stand-in Plex.
+
+use super::{shmc, terminal};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
+
+/// A socket path has room for about 100 bytes, and macOS's own temp directory uses half.
+fn short_dir() -> tempfile::TempDir {
+    tempfile::tempdir_in("/tmp").unwrap()
+}
+
+/// Ten seconds of silence, for a track that keeps playing.
+fn wav() -> Vec<u8> {
+    let data = vec![128u8; 80_000];
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + data.len() as u32).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    for half in [1u16, 1] {
+        out.extend(half.to_le_bytes());
+    }
+    out.extend(8000u32.to_le_bytes());
+    out.extend(8000u32.to_le_bytes());
+    for half in [1u16, 8] {
+        out.extend(half.to_le_bytes());
+    }
+    out.extend(b"data");
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(data);
+    out
+}
+
+/// Answers every request with the same track, or with its audio.
+fn plex() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let xml = "<MediaContainer size=\"1\" totalSize=\"1\"><Track ratingKey=\"1\" type=\"track\" \
+               key=\"/library/metadata/1\" title=\"One\" parentTitle=\"Album\" \
+               grandparentTitle=\"Artist\" duration=\"10000\"><Media id=\"1\" container=\"wav\">\
+               <Part id=\"1\" key=\"/library/parts/1/file.wav\"/></Media></Track></MediaContainer>";
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            std::thread::spawn(move || {
+                let mut head = Vec::new();
+                let mut byte = [0];
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                    head.push(byte[0]);
+                }
+                let audio = head.starts_with(b"GET /library/parts");
+                let (kind, body) = if audio {
+                    ("audio/wav", wav())
+                } else {
+                    ("text/xml", xml.as_bytes().to_vec())
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            });
+        }
+    });
+    base
+}
+
+fn queue_file(home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/shmc/queue.json")
+    } else {
+        home.join("state/shmc/queue.json")
+    }
+}
+
+fn set_size(tty: &OwnedFd, rows: u16, cols: u16) {
+    let size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: the descriptor is open and `size` outlives the call.
+    assert_eq!(unsafe { libc::ioctl(tty.as_raw_fd(), libc::TIOCSWINSZ, &size) }, 0);
+}
+
+/// A running player: keys go to `keys`, and what it draws comes out of `screen`.
+struct Player {
+    child: Child,
+    keys: Option<std::fs::File>,
+    screen: Option<std::fs::File>,
+    seen: Vec<u8>,
+}
+
+impl Player {
+    /// Started with a saved queue of one track; `config` is added to the file.
+    fn start(home: &Path, config: &str) -> Self {
+        let server = plex();
+        let queue = queue_file(home);
+        std::fs::create_dir_all(queue.parent().unwrap()).unwrap();
+        let saved = format!(
+            r#"{{"server":"{server}","tracks":["1"],"current":null,"position":0.0,
+               "unshuffled":null,"random":false,"loop_playlist":false,"loop_file":false,
+               "consume":false}}"#
+        );
+        std::fs::write(&queue, saved).unwrap();
+        let config = format!(
+            "[plex]\nserver = \"{server}\"\ntoken = \"faketoken\"\nmusic_section = \"1\"\n\
+             report_playback = false\n[ui]\nrestore_queue = true\n[album_art]\nbackend = \"none\"\n\
+             [mpv]\nextra_args = [\"--ao=null\"]\n{config}"
+        );
+        let (keys, input) = terminal();
+        let (screen, output) = terminal();
+        set_size(&input, 30, 100);
+        set_size(&output, 30, 100);
+        let child =
+            shmc(home, &config).stdin(input).stdout(output).stderr(Stdio::piped()).spawn().unwrap();
+        // SAFETY: the descriptor is open; reads then return at once when nothing was drawn.
+        unsafe { libc::fcntl(screen.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+        let mut player = Self { child, keys: Some(keys), screen: Some(screen), seen: Vec::new() };
+        // Without an answer to the status query, its reader swallows the first keys.
+        player.wait_for("\u{1b}[5n");
+        player.press("\u{1b}[0n");
+        player.wait_for("queue restored");
+        player
+    }
+
+    fn read_screen(&mut self) {
+        let mut buf = [0; 65536];
+        while let Some(Ok(n @ 1..)) = self.screen.as_mut().map(|s| s.read(&mut buf)) {
+            self.seen.extend(&buf[..n]);
+        }
+    }
+
+    fn wait_for(&mut self, text: &str) {
+        self.wait_until(text, |p| {
+            p.read_screen();
+            if let Some(status) = p.child.try_wait().unwrap() {
+                panic!("ended before {text:?}: {status}, {:?}", p.end().1);
+            }
+            String::from_utf8_lossy(&p.seen).contains(text)
+        });
+    }
+
+    fn wait_until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+        let started = Instant::now();
+        while !done(self) {
+            if started.elapsed() > Duration::from_secs(20) {
+                panic!("no {what}: {:?}", String::from_utf8_lossy(&self.seen));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn press(&mut self, keys: &str) {
+        self.keys.as_mut().unwrap().write_all(keys.as_bytes()).unwrap();
+    }
+
+    fn signal(&self, signal: i32) {
+        // SAFETY: the child is still ours to signal: it has not been waited for.
+        unsafe { libc::kill(self.child.id() as i32, signal) };
+    }
+
+    /// The exit code and what was written to stderr; the terminal must be read or gone.
+    fn end(&mut self) -> (Option<i32>, String) {
+        let mut status = None;
+        self.wait_until("exit", |p| {
+            p.read_screen();
+            status = p.child.try_wait().unwrap();
+            status.is_some()
+        });
+        let mut err = String::new();
+        self.child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        (status.unwrap().code(), err)
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        // A killed player would leave its mpv running.
+        for _ in 0..100 {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return;
+            }
+            self.signal(libc::SIGTERM);
+            self.read_screen();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+const NO_CAVA: &str = "[cava]\nenabled = false\n";
+
+#[test]
+fn a_closed_window_still_saves_the_queue() {
+    let home = short_dir();
+    let mut player = Player::start(home.path(), NO_CAVA);
+    player.screen = None;
+    player.press("C");
+    let (code, _) = player.end();
+    assert_eq!(code, Some(1));
+    let saved = std::fs::read_to_string(queue_file(home.path())).unwrap();
+    assert!(saved.contains("\"consume\":true"), "{saved}");
+}
+
+#[test]
+fn a_signal_sets_the_exit_status_when_the_terminal_is_gone() {
+    let home = short_dir();
+    let mut player = Player::start(home.path(), NO_CAVA);
+    player.screen = None;
+    player.signal(libc::SIGHUP);
+    assert_eq!(player.end(), (Some(128 + libc::SIGHUP), String::new()));
+}
+
+#[test]
+fn the_player_refuses_an_output_that_is_not_a_terminal() {
+    let home = short_dir();
+    let out = home.path().join("out");
+    let (_keys, input) = terminal();
+    let config = "[plex]\nserver = \"http://127.0.0.1:1\"\ntoken = \"faketoken\"\n\
+                  music_section = \"1\"\n[cava]\nenabled = false\n[mpv]\nextra_args = [\"--ao=null\"]\n";
+    let mut child = shmc(home.path(), config)
+        .stdin(input)
+        .stdout(std::fs::File::create(&out).unwrap())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(8) {
+            // SAFETY: not waited for yet.
+            unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    assert_eq!(std::fs::read(&out).unwrap(), b"");
+}

@@ -12,6 +12,7 @@ pub enum Msg {
     /// Bracketed paste: inserted as text, never run as key bindings.
     Paste(String),
     Resize,
+    KeyboardLost,
     ArtistsLoaded(Vec<Artist>),
     ReleaseTypesLoaded(HashMap<String, ReleaseType>),
     AlbumsLoaded {

@@ -8,14 +8,17 @@ use tokio::sync::watch;
 pub enum UiEnd {
     Quit,
     MpvExited,
+    KeyboardLost,
     /// Quit with a playlist change or rating that Plex did not confirm.
     ChangesLeft,
 }
 
 impl UiEnd {
     /// A quit wins over an mpv that was already gone.
-    pub fn from_state(should_quit: bool, mpv_exited: bool) -> Self {
-        if !should_quit && mpv_exited {
+    pub fn from_state(should_quit: bool, mpv_exited: bool, keyboard_lost: bool) -> Self {
+        if keyboard_lost {
+            UiEnd::KeyboardLost
+        } else if !should_quit && mpv_exited {
             UiEnd::MpvExited
         } else {
             UiEnd::Quit
@@ -28,6 +31,7 @@ impl UiEnd {
 pub enum Outcome {
     Clean,
     MpvDied,
+    KeyboardLost,
     ChangesLeft,
     /// Same shutdown as a quit, then exit 128 + the signal number.
     Signal(i32),
@@ -39,6 +43,7 @@ impl Outcome {
             (Some(n), _) => Outcome::Signal(n),
             (None, UiEnd::Quit) => Outcome::Clean,
             (None, UiEnd::MpvExited) => Outcome::MpvDied,
+            (None, UiEnd::KeyboardLost) => Outcome::KeyboardLost,
             (None, UiEnd::ChangesLeft) => Outcome::ChangesLeft,
         }
     }
@@ -48,6 +53,7 @@ impl Outcome {
         match self {
             Outcome::Clean | Outcome::Signal(_) => None,
             Outcome::MpvDied => Some("shmc: mpv exited unexpectedly (see 'shmc log')"),
+            Outcome::KeyboardLost => Some("shmc: the keyboard could not be read (see 'shmc log')"),
             Outcome::ChangesLeft => {
                 Some("shmc: quit before Plex confirmed the last change; it may be incomplete")
             }
@@ -57,7 +63,7 @@ impl Outcome {
     pub fn exit_code(self) -> i32 {
         match self {
             Outcome::Clean | Outcome::ChangesLeft => 0,
-            Outcome::MpvDied => 1,
+            Outcome::MpvDied | Outcome::KeyboardLost => 1,
             Outcome::Signal(n) => 128 + n,
         }
     }
@@ -120,13 +126,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dying_mpv_exits_non_zero() {
-        let died = Outcome::of(UiEnd::from_state(false, true), None);
-        assert_ne!(died.exit_code(), 0);
-        assert!(died.message().is_some());
+    fn an_end_nobody_asked_for_exits_non_zero() {
+        for end in [UiEnd::from_state(false, true, false), UiEnd::from_state(true, false, true)] {
+            let outcome = Outcome::of(end, None);
+            assert_ne!(outcome.exit_code(), 0);
+            assert!(outcome.message().is_some());
+        }
 
         for (quit, mpv_gone) in [(true, false), (true, true)] {
-            let outcome = Outcome::of(UiEnd::from_state(quit, mpv_gone), None);
+            let outcome = Outcome::of(UiEnd::from_state(quit, mpv_gone, false), None);
             assert_eq!(outcome.exit_code(), 0);
             assert!(outcome.message().is_none());
         }

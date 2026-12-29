@@ -73,16 +73,21 @@ pub fn install_panic_hook() {
     }));
 }
 
-pub fn restore(terminal: &mut Term) -> Result<()> {
+/// Every step runs even if an earlier one fails.
+pub fn restore(mut terminal: Term) -> Result<()> {
     ACTIVE.store(false, Ordering::SeqCst);
-    crossterm::terminal::disable_raw_mode()?;
-    execute!(
+    let raw = crossterm::terminal::disable_raw_mode();
+    let screen = execute!(
         terminal.backend_mut(),
         DisableBracketedPaste,
         crossterm::terminal::LeaveAlternateScreen
-    )?;
-    terminal.show_cursor()?;
-    Ok(())
+    );
+    let cursor = terminal.show_cursor();
+    if cursor.is_err() {
+        // Its drop would print the same error, a panic when stderr is gone too.
+        std::mem::forget(terminal);
+    }
+    Ok(raw.and(screen).and(cursor)?)
 }
 
 #[cfg(test)]
