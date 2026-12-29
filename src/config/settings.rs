@@ -1,6 +1,7 @@
 //! The settings as a flat list, for `shmc config --list` and the config screen.
 
 use super::{themes_dir_for, token_label, Config, ThemeConfig};
+use crate::inventory::{Kind, Setting, ALL};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -35,6 +36,31 @@ fn key_list_text(keys: &[String]) -> String {
     } else {
         format!("[{}]", keys.join(", "))
     }
+}
+
+/// What `kind` allows, when `value` is something else.
+fn not_allowed(kind: Kind, value: &str, any_case: bool) -> Option<String> {
+    let (min, max) = match kind {
+        Kind::Enum { options } => {
+            let same = |o: &&str| *o == value || (any_case && o.eq_ignore_ascii_case(value));
+            return (!options.iter().any(same)).then(|| match options {
+                [rest @ .., last] if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+                _ => options.concat(),
+            });
+        }
+        Kind::Int { min, max } => (min.map(|n| n as f64), max.map(|n| n as f64)),
+        Kind::Float { min, max } => (min, max),
+        _ => return None,
+    };
+    let (min, max) = (min.unwrap_or(f64::MIN), max.unwrap_or(f64::MAX));
+    let number: f64 = value.parse().ok()?;
+    (!(min..=max).contains(&number)).then(|| {
+        if max == f64::MAX {
+            format!("{min} or more")
+        } else {
+            format!("{min}-{max}")
+        }
+    })
 }
 
 fn flatten_settings(table: &toml::Table, prefix: &str, out: &mut BTreeMap<String, String>) {
@@ -205,6 +231,30 @@ impl Config {
         *self = next;
         let to = self.setting_rows().into_iter().find(|r| r.key == key)?.current;
         Some(SettingChange { key: row.key, from: row.current, to })
+    }
+
+    /// Values outside what `inventory` allows; `[cava]`, `[theme]` and leveling have
+    /// checks of their own. Names the keys, never the values.
+    pub fn value_problems(&self) -> Vec<String> {
+        const CHECKED_ELSEWHERE: [&str; 4] =
+            ["cava.", "theme.", "mpv.loudness_leveling", "mpv.leveling_preamp"];
+        let (now, defaults) = (self.flat_settings(), Self::default().flat_settings());
+        let mut out = Vec::new();
+        for Setting { key, kind, .. } in ALL {
+            if CHECKED_ELSEWHERE.iter().any(|k| key.starts_with(k)) {
+                continue;
+            }
+            // The player ignores case in `[ui]` only.
+            let any_case = key.starts_with("ui.");
+            let Some(allowed) = now.get(*key).and_then(|v| not_allowed(*kind, v, any_case)) else {
+                continue;
+            };
+            out.push(match (kind, defaults.get(*key)) {
+                (Kind::Enum { .. }, Some(used)) => format!("{key} must be {allowed}; using {used}"),
+                _ => format!("{key} must be {allowed}"),
+            });
+        }
+        out
     }
 
     pub(crate) fn flat_settings(&self) -> BTreeMap<String, String> {

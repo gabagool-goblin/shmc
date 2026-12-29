@@ -123,16 +123,14 @@ fn run() -> Result<()> {
         cfg.set_themes_dir(&config_path);
         match mode {
             ConfigMode::Check => {
-                let code = rt.block_on(doctor::run(&cfg, &config_path));
-                std::process::exit(code);
+                return check_config(&rt, &cfg, &config_path);
             }
             ConfigMode::List => {
                 return to_stdout(|out| out.write_all(cfg.settings_list().as_bytes()));
             }
             ConfigMode::Edit => {
                 if !setup::can_prompt() {
-                    let code = rt.block_on(doctor::run(&cfg, &config_path));
-                    std::process::exit(code);
+                    return check_config(&rt, &cfg, &config_path);
                 }
                 let (appearance, problems) = ui::theme::appearance_from_config(&cfg.theme);
                 ui::theme::set_appearance(appearance, cfg.ui.ascii_icons());
@@ -249,6 +247,16 @@ fn run() -> Result<()> {
         std::process::exit(outcome.exit_code());
     }
     Ok(())
+}
+
+fn check_config(
+    rt: &tokio::runtime::Runtime,
+    cfg: &config::Config,
+    path: &std::path::Path,
+) -> Result<()> {
+    let report = rt.block_on(doctor::collect(cfg, path, true));
+    to_stdout(|out| out.write_all(report.render("shmc config --check").as_bytes()))?;
+    std::process::exit(i32::from(report.failures > 0));
 }
 
 fn read_config_or_default(path: &PathBuf) -> Result<config::Config> {
