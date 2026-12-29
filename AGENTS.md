@@ -82,7 +82,7 @@
 | `src/ui/views.rs` | Rendering |
 | `src/ui/keymap.rs` | The one keybinding registry; Help is generated from it |
 | `src/ui/config_screen/` | The config screen, drawn by `draw/`; `src/ui/text_input.rs` is its line editor |
-| `src/ui/theme.rs`, `themes.rs` | Colour accessors; built-in themes from `themes/*.toml` |
+| `src/ui/theme/`, `themes.rs` | Colour accessors (`mod.rs`), styles, symbols and spacing, text widths; built-in themes from `themes/*.toml` |
 | `src/ui/scroll.rs`, `scrollbar.rs` | List scrolling (`ScrollStore`) and the custom scrollbar |
 | `src/ui/filter.rs`, `icons.rs` | The list filter; the glyph sets for `ui.icons` |
 | `src/ui/term.rs` | Terminal setup and the panic-safe restore |
