@@ -145,6 +145,10 @@ impl App {
             self.playlists.tracks_total = p.item_count.map(|n| n as usize);
             return self.refresh_playlist_preview(&open);
         }
+        self.close_open_playlist();
+    }
+
+    pub(super) fn close_open_playlist(&mut self) {
         self.playlists.tracks_for = None;
         self.playlists.tracks_total = None;
         self.playlists.tracks.clear();

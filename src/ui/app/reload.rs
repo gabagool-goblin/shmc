@@ -87,7 +87,16 @@ impl App {
         let auto_follow = self.ui.auto_follow;
         let grouped = self.ui.release_types;
         let album_sort = self.ui.album_sort.clone();
+        let preview_tracks = self.ui.preview_tracks;
         self.ui = UiSettings::new(&player_ui(&cfg));
+        if self.ui.preview_tracks != preview_tracks {
+            self.playlists.preview_cache.clear();
+            if self.ui.preview_tracks == 0 {
+                self.close_open_playlist();
+            } else if let Some(open) = self.playlists.tracks_for.clone() {
+                self.refresh_playlist_preview(&open);
+            }
+        }
         if self.ui.auto_follow != auto_follow {
             self.queue_follow = self.ui.auto_follow;
         }
@@ -107,6 +116,9 @@ impl App {
         if self.allow_writes != cfg.plex.allow_writes {
             self.allow_writes = cfg.plex.allow_writes;
             self.writes_changed();
+            if !self.allow_writes {
+                self.drop_write_questions();
+            }
         }
         if !self.relevel(cfg.mpv.leveling(), cfg.mpv.preamp_db()) {
             later.push("mpv.loudness_leveling");
