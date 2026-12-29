@@ -78,7 +78,7 @@ pub(crate) fn scrub_value(message: &str) -> String {
     message.to_string()
 }
 
-/// Set a dotted key, creating tables; a trailing comment on the value stays.
+/// Set a dotted key, creating tables; the comments around the old value stay.
 fn set_in_document(doc: &mut toml_edit::DocumentMut, key: &str, value: &toml::Value) -> Result<()> {
     use toml_edit::{Item, Table};
     let parts: Vec<&str> = key.split('.').collect();
@@ -102,10 +102,16 @@ fn set_in_document(doc: &mut toml_edit::DocumentMut, key: &str, value: &toml::Va
         .to_string()
         .parse::<toml_edit::Value>()
         .map_err(|_| anyhow::anyhow!("cannot write {key}"))?;
-    if let Some(old) = table.get(leaf).and_then(|item| item.as_value()) {
-        *new.decor_mut() = old.decor().clone();
+    match table.get_mut(leaf).and_then(|item| item.as_value_mut()) {
+        // `insert` would drop the comment lines above an existing key.
+        Some(old) => {
+            *new.decor_mut() = old.decor().clone();
+            *old = new;
+        }
+        None => {
+            table.insert(leaf, Item::Value(new));
+        }
     }
-    table.insert(leaf, Item::Value(new));
     Ok(())
 }
 
@@ -491,9 +497,11 @@ mod tests {
         let tail = "\n[future]\nx = 1\n";
         let shapes = [
             // A `[ui]` table.
-            "# my config\n[plex]\nserver = \"http://x:32400\"\ntoken = \"OLD\"\n\n[ui]\nart_pct = 40 # note\nnewer = true\n",
+            "# my config\n[plex]\nserver = \"http://x:32400\"\ntoken = \"OLD\"\n\n[ui]\n# small screen\nart_pct = 40 # note\nnewer = true\n",
             // The same setting as a top-level dotted key.
-            "# my config\nplex.server = \"http://x:32400\"\nplex.token = \"OLD\"\nui.art_pct = 40 # note\nui.newer = true\n",
+            "# my config\nui.art_pct = 40 # note\nui.newer = true\nplex.server = \"http://x:32400\"\nplex.token = \"OLD\"\n",
+            // An inline table.
+            "# my config\nplex = { server = \"http://x:32400\", token = \"OLD\" }\nui = { art_pct = 40, newer = true }\n",
         ];
         for shape in shapes {
             let before = format!("{shape}{tail}");
