@@ -28,3 +28,25 @@ async fn metadata_shows_under_a_cover_that_is_not_square() {
     let mut below_header = screen.lines().skip(8);
     assert!(below_header.any(|l| l.starts_with("│ Under The Cover")), "{screen}");
 }
+
+#[tokio::test]
+async fn cover_and_length_go_when_playback_ends() {
+    let (mut app, mut terminal) = app_with_cover().await;
+    app.queue.items = vec![track(0)];
+    app.current = Some(0);
+    app.stopped = false;
+    app.duration = 257.0;
+    app.handle_msg(Msg::Mpv(MpvEvent::Property {
+        name: "playlist-pos".into(),
+        value: Some(serde_json::json!(-1)),
+    }));
+    terminal.draw(|f| views::draw(f, &mut app)).unwrap();
+    let screen = flatten(&terminal);
+    assert!(screen.contains("No Song") && screen.contains("No cover"), "{screen}");
+    assert!(!screen.contains('▀') && !screen.contains("0:00 / 4:17"), "{screen}");
+
+    app.current = Some(0);
+    app.stopped = false;
+    terminal.draw(|f| views::draw(f, &mut app)).unwrap();
+    assert!(app.art.shown_rect.is_some(), "the cover comes back with the track");
+}

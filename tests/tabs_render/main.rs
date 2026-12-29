@@ -251,6 +251,8 @@ async fn app_with_cover() -> (TestApp, Terminal<TestBackend>) {
     app.art_enabled = true;
     app.picker = Some(ratatui_image::picker::Picker::halfblocks());
     app.art.img = Some(Arc::new(DynamicImage::ImageRgba8(RgbaImage::new(8, 8))));
+    app.queue.items = vec![track(0)];
+    app.current = Some(0);
     let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
     terminal.draw(|f| views::draw(f, &mut app)).unwrap();
     assert!(app.art.shown_rect.is_some(), "cover was not painted");

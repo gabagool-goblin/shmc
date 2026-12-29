@@ -414,6 +414,7 @@ impl App {
                             self.current = None;
                             self.stopped = true;
                             self.position = 0.0;
+                            self.duration = 0.0;
                             self.audio = AudioInfo::default();
                             self.cava_frame = vec![0; crate::playback::cava::BARS];
                         }

@@ -83,6 +83,8 @@ async fn background_leaves_cover_painted_once() {
     app.picker = Some(ratatui_image::picker::Picker::halfblocks());
     let red = image::Rgba([255, 0, 0, 255]);
     app.art.img = Some(Arc::new(DynamicImage::ImageRgba8(RgbaImage::from_pixel(8, 8, red))));
+    app.queue.items = vec![track(0)];
+    app.current = Some(0);
 
     let _g = PaletteGuard::set(preset_theme("nord"));
     let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();

@@ -142,7 +142,8 @@ fn draw_art_image(f: &mut Frame, app: &mut App, content: Rect) {
         return;
     }
 
-    let covered = app.art.img.is_some() && app.picker.is_some();
+    let playing = app.current_track().is_some();
+    let covered = playing && app.art.img.is_some() && app.picker.is_some();
     let placement = match (covered, app.art.img.as_ref(), app.picker.as_ref()) {
         (true, Some(img), Some(picker)) => cover_placement(
             (img.width(), img.height()),
@@ -162,6 +163,11 @@ fn draw_art_image(f: &mut Frame, app: &mut App, content: Rect) {
         placeholder(f, content, "No cover");
         return;
     };
+    if !playing {
+        placeholder_box(f, rect, "No cover");
+        app.art.shown_rect = None;
+        return;
+    }
 
     if app.art.protocol.is_some()
         && app.art.shown_rect == Some(rect)
