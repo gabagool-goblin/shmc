@@ -102,6 +102,8 @@ pub fn write_private_atomic(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     let result = opts
         .open(&tmp)
+        // Before the contents: a filesystem that refuses 0600 must not get them.
+        .and_then(|f| set_private(&tmp).map(|()| f))
         .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
         .and_then(|()| std::fs::rename(&tmp, dest));
     if result.is_err() {

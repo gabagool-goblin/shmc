@@ -150,64 +150,36 @@ pub(crate) fn ensure_config_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
-#[cfg(unix)]
-fn set_private(path: &Path) -> Result<()> {
+/// Set when the file is open to other users; some filesystems ignore a chmod.
+pub fn shared_config_warning(path: &Path) -> Option<String> {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("restricting {}", path.display()))?;
-    let mode = std::fs::metadata(path)
-        .with_context(|| format!("checking {}", path.display()))?
-        .permissions()
-        .mode()
-        & 0o777;
-    if mode & 0o077 != 0 {
-        eprintln!(
-            "warning: {} is mode {mode:03o}, not 0600; this filesystem may ignore permissions, \
-             so other local users could read the Plex token",
+    let mode = std::fs::metadata(path).ok()?.permissions().mode() & 0o777;
+    (mode & 0o077 != 0).then(|| {
+        format!(
+            "other local users could read the Plex token: {} is mode {mode:03o}, not 600",
             path.display()
-        );
-    }
-    Ok(())
+        )
+    })
 }
 
-/// Via a 0600 temp file, so the token is never readable; a symlink stays a link.
-fn write_private(path: &Path, body: &str) -> Result<()> {
-    use std::io::Write;
-
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let path = resolved.as_path();
-
-    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "config.toml".to_string());
-    // pid + nanos: two instances, or a crashed run's leftover, must not collide.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp = dir.join(format!(".{name}.tmp.{}.{nanos}", std::process::id()));
-
-    let outcome = (|| -> Result<()> {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut file = opts.open(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
-        file.write_all(body.as_bytes()).with_context(|| format!("writing {}", tmp.display()))?;
-        drop(file);
-        #[cfg(unix)]
-        set_private(&tmp)?;
-        std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
-    })();
-    if outcome.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+/// The file behind `path`, also when a link points to one that does not exist yet.
+fn link_target(path: &Path) -> Result<PathBuf> {
+    const MAX_LINKS: usize = 40;
+    let mut target = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        let Ok(next) = std::fs::read_link(&target) else {
+            return Ok(target);
+        };
+        target = target.parent().unwrap_or(Path::new("")).join(next);
     }
-    outcome
+    bail!("{} is a loop of links", path.display())
+}
+
+/// 0600 from the start, so the token is never readable; a symlink stays a link.
+fn write_private(path: &Path, body: &str) -> Result<()> {
+    let target = link_target(path)?;
+    crate::cache::write_private_atomic(&target, body.as_bytes())
+        .with_context(|| format!("writing {}", target.display()))
 }
 
 impl Config {
@@ -344,6 +316,35 @@ mod tests {
             "[plex]\nserver = \"http://new:32400\"\n"
         );
         assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 1, "temp left");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_through_a_link_to_a_missing_file_keeps_the_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let link = tmp.path().join("config.toml");
+        std::fs::create_dir(tmp.path().join("dotfiles")).unwrap();
+        std::os::unix::fs::symlink("dotfiles/config.toml", &link).unwrap();
+        Config::default().save(&link).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(tmp.path().join("dotfiles/config.toml").is_file());
+
+        std::fs::remove_dir_all(tmp.path().join("dotfiles")).unwrap();
+        let error = format!("{:#}", Config::default().save(&link).unwrap_err());
+        assert!(error.contains("dotfiles"), "{error}");
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_open_to_others_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, path) = saved_file("");
+        let set = |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+        set(0o644).unwrap();
+        assert!(shared_config_warning(&path).is_some_and(|w| w.contains("644")));
+        set(0o600).unwrap();
+        assert_eq!(shared_config_warning(&path), None);
     }
 
     #[test]
