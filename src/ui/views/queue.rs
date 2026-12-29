@@ -23,7 +23,7 @@ pub(super) fn draw_queue_tab(f: &mut Frame, app: &mut App, area: Rect) -> (bool,
         return (false, None);
     }
     // Pixel-square art, capped at `art_pct` so the queue keeps its columns.
-    let (art_area, queue_area) = if !app.art_enabled {
+    let (art_area, queue_area) = if !app.art_enabled || app.ui.art_pct == 0 {
         (None, inner)
     } else {
         let cols = if app.ui.art_square && app.picker.is_some() {
@@ -130,19 +130,11 @@ fn draw_art_pane(f: &mut Frame, app: &mut App, pane: Rect) -> bool {
         return false;
     }
 
-    if app.ui.art_square && app.picker.is_some() {
-        let meta_h = art_meta_rows(content.height, app.ui.art_metadata);
-        let art_h = content.height.saturating_sub(meta_h);
-        let image_area = Rect { height: art_h, ..content };
-        draw_art_image(f, app, image_area);
-        if meta_h > 0 {
-            let meta_area = Rect { y: content.y + art_h, height: meta_h, ..content };
-            return draw_art_meta(f, app, meta_area);
-        }
-        return false;
-    }
-    draw_art_image(f, app, content);
-    false
+    let meta_h = art_meta_rows(content.height, app.ui.art_metadata);
+    let art_h = content.height.saturating_sub(meta_h);
+    draw_art_image(f, app, Rect { height: art_h, ..content });
+    let meta_area = Rect { y: content.y + art_h, height: meta_h, ..content };
+    meta_h > 0 && draw_art_meta(f, app, meta_area)
 }
 
 fn draw_art_image(f: &mut Frame, app: &mut App, content: Rect) {

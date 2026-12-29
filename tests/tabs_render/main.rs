@@ -27,6 +27,7 @@ mod header;
 mod keys;
 mod layout;
 mod leveling;
+mod panes;
 mod playlist_edit;
 mod playlist_manage;
 mod playlist_move;
