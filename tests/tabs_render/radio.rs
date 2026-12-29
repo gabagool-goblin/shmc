@@ -421,3 +421,13 @@ async fn a_skip_with_consume_does_not_stop_the_reads() {
     app.handle_msg(Msg::Cava(Vec::new()));
     assert_eq!(reads(&mut plex).len(), 1);
 }
+
+#[tokio::test]
+async fn a_radio_name_uses_the_room_it_has() {
+    let (mut app, _plex) = radio_playing(30).await;
+    let name = "Northwind Sounds and Friends";
+    app.radio.as_mut().unwrap().name = name.into();
+    app.handle_msg(key('1'));
+    let screen = render(&mut app, 36, 30);
+    assert!(screen.contains(name), "{screen}");
+}
