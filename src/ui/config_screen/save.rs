@@ -1,4 +1,4 @@
-use super::{Screen, Tab};
+use super::{shown_values, Screen, Tab};
 use crate::config::{Config, SettingRow};
 use crate::inventory::{self, Kind};
 use crate::ui::theme;
@@ -32,8 +32,7 @@ impl Screen {
             |key: &String| inventory::ALL.iter().position(|s| s.key == key).unwrap_or(usize::MAX);
         keys.sort_by_key(place);
         let current = self.values();
-        let before: std::collections::BTreeMap<String, SettingRow> =
-            self.saved.setting_rows().into_iter().map(|row| (row.key.clone(), row)).collect();
+        let before = shown_values(&self.saved);
         let set_in = |cfg: &Config| cfg.flat_values().unwrap_or_default();
         let (flat_now, flat_before) = (set_in(&self.cfg), set_in(&self.saved));
         let shown = |rows: &std::collections::BTreeMap<String, SettingRow>,

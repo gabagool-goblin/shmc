@@ -84,6 +84,15 @@ enum Row {
 /// The last option of a preset picker: type the glyphs instead.
 const CUSTOM: &str = "custom…";
 
+fn shown_values(cfg: &Config) -> std::collections::BTreeMap<String, SettingRow> {
+    let mut rows: std::collections::BTreeMap<_, _> =
+        cfg.setting_rows().into_iter().map(|row| (row.key.clone(), row)).collect();
+    if let Some(row) = rows.get_mut("plex.server") {
+        row.current = crate::redact::shown_server(&row.current);
+    }
+    rows
+}
+
 pub struct Screen {
     path: PathBuf,
     cfg: Config,
@@ -285,7 +294,7 @@ impl Screen {
     }
 
     fn values(&self) -> std::collections::BTreeMap<String, SettingRow> {
-        self.cfg.setting_rows().into_iter().map(|row| (row.key.clone(), row)).collect()
+        shown_values(&self.cfg)
     }
 
     /// Marked `*`. A setting with no default is never marked.
@@ -300,7 +309,7 @@ impl Screen {
             .unwrap_or(false)
     }
 
-    /// For display: an empty value is a word.
+    /// For display: an empty value is a word, and a login in the server address is hidden.
     fn value(&self, setting: &Setting) -> String {
         self.values().remove(setting.key).map(|row| row.current).unwrap_or_default()
     }
