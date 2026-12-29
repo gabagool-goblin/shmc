@@ -438,7 +438,25 @@ impl Screen {
         }
     }
 
+    /// Whether a key goes to a line editor, which has Ctrl keys of its own.
+    fn typing(&self) -> bool {
+        match &self.editor {
+            Some(Editor::Field { .. } | Editor::Export { .. }) => true,
+            Some(Editor::List(list)) => list.editing.is_some(),
+            Some(_) => false,
+            None => self.filter.typing && self.quit_ask.is_none(),
+        }
+    }
+
     fn handle(&mut self, key: KeyEvent) -> Result<bool> {
+        // Ctrl-L is not `l`; only Ctrl-C has a meaning here.
+        if let KeyCode::Char(c) = key.code {
+            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+            let modified = ctrl || key.modifiers.contains(KeyModifiers::ALT);
+            if modified && !(ctrl && c == 'c') && !self.typing() {
+                return Ok(true);
+            }
+        }
         if self.editor.is_some() {
             return self.handle_editor(key);
         }

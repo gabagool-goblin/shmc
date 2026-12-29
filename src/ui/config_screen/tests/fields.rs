@@ -307,3 +307,32 @@ fn another_server_drops_the_music_library() {
     screen.set(server, "http://two:32400");
     assert_eq!(screen.cfg.plex.music_section, "7");
 }
+
+#[test]
+fn modified_letters_are_not_commands() {
+    let alt = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
+    let mut screen = ctx();
+    screen.cfg.mpv.extra_args = vec!["--a".into()];
+    screen.cfg.ui.art_pct = 55;
+    let before = snap(&screen.cfg);
+    select(&mut screen, "plex.allow_writes");
+    screen.handle(with_ctrl('l')).unwrap();
+    select(&mut screen, "ui.art_pct");
+    screen.handle(with_ctrl('r')).unwrap();
+    screen.handle(alt('r')).unwrap();
+    assert_eq!(snap(&screen.cfg), before);
+
+    press(&mut screen, 'R');
+    screen.handle(with_ctrl('y')).unwrap();
+    assert_eq!(snap(&screen.cfg), before);
+    screen.handle(key(KeyCode::Esc)).unwrap();
+
+    open_args(&mut screen);
+    screen.handle(with_ctrl('d')).unwrap();
+    enter(&mut screen);
+    screen.handle(with_ctrl('u')).unwrap(); // still a line-editing key in the row
+    type_text(&mut screen, "--b");
+    enter(&mut screen);
+    screen.handle(key(KeyCode::Esc)).unwrap();
+    assert_eq!(screen.cfg.mpv.extra_args, ["--b"]);
+}
