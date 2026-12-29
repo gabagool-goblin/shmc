@@ -288,6 +288,10 @@ impl App {
         let found: Vec<&Playlist> =
             self.playlists.list.items.iter().filter(|p| p.title.to_lowercase() == wanted).collect();
         match found.as_slice() {
+            [] if self.playlists.loading && self.playlists.list.items.is_empty() => {
+                self.transient_err("still loading the playlists".into());
+                Lookup::Refused
+            }
             [] => Lookup::Missing,
             [p] if p.smart => {
                 let title = p.title.clone();

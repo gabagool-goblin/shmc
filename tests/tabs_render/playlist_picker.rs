@@ -302,3 +302,31 @@ async fn the_picker_border_is_whole_over_wide_text() {
         assert_eq!(left, "┌│││└", "{w} wide");
     }
 }
+
+#[tokio::test]
+async fn a_picker_open_before_the_list_arrives_moves_to_the_match() {
+    let (mut app, mut plex) = writable_app().await;
+    queue_with_cursor(&mut app, 3, 0);
+    run_cmd(&mut app, "add");
+    keys(&mut app, "night");
+    app.handle_msg(enter());
+    assert!(app.playlist_picker().is_some(), "created before the list was known");
+    let reply = list_reply(&app, vec![listed_playlist("p2", "Night Drive", 5)]);
+    app.handle_msg(reply);
+    app.handle_msg(enter());
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Add { id, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(id, "p2");
+}
+
+#[tokio::test]
+async fn add_by_name_waits_for_the_playlists() {
+    let (mut app, mut plex) = writable_app().await;
+    queue_with_cursor(&mut app, 3, 0);
+    app.request_playlists();
+    sent(&mut plex);
+    run_cmd(&mut app, "add Night Drive");
+    assert!(app.status.contains("still loading"), "{}", app.status);
+    app.handle_msg(key('y'));
+    assert!(sent(&mut plex).is_empty(), "created without knowing the list");
+}
