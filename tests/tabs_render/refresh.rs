@@ -6,7 +6,7 @@ use shmc::plex::Artist;
 use shmc::ui::app::BrowserCol;
 use std::time::{Duration, Instant};
 
-fn artist(key: &str) -> Artist {
+pub(super) fn artist(key: &str) -> Artist {
     Artist { rating_key: key.into(), title: format!("Artist {key}"), thumb: None, plays: None }
 }
 

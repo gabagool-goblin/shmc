@@ -90,7 +90,7 @@ Results open in the Search tab, where the usual keys work. `Esc` goes back a ste
 
 ## Discover
 
-The Discover tab has four groups, and the highlighted entry shows on the right.
+The Discover tab has four groups, and the highlighted entry shows on the right. The shelves and the list of stations load in the background after shmc starts; if that was over an hour ago, they load again when you first open the tab.
 
 - Suggested: Plex's shelves for the library, such as Recently Added, More by an artist and Recent Playlists. Plex picks new ones each time; `:refresh` loads them again.
 - Stations: the library's radio stations (Plex Pass and `plex.allow_writes`). The first 30 tracks show on the right, and `Enter` plays them as a radio.

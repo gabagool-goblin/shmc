@@ -6,6 +6,10 @@ All notable changes to shmc are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- Discover's shelves and stations load in the background after shmc starts, so the tab opens at once.
+
 ### Fixed
 
 - When a Recently played or Top rated list refreshes in Discover, the cursor stays on its track, and new plays no longer take up to 5 more minutes to show.

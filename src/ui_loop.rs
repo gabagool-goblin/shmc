@@ -118,6 +118,7 @@ pub fn run(
     app.reporter = started.reporter.as_ref().map(|r| r.sender());
     app.mpris.tx = started.mpris.clone();
     let mut queue_file = app.restore_saved_queue(cfg.ui.restore_queue);
+    app.preload_discover();
     let startup = ui::app::reload::Startup {
         cava: started.cava.is_some(),
         writes: cfg.plex.allow_writes || started.has_client_id,

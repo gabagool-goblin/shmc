@@ -335,6 +335,7 @@ impl App {
         }
         self.preview_playlist();
         self.follow_discover();
+        self.send_preload();
         self.follow_radio();
         self.level_around_current();
     }

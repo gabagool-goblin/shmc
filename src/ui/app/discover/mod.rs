@@ -6,6 +6,7 @@ mod hubs;
 mod library;
 mod open;
 mod pane;
+mod preload;
 mod sections;
 mod stations;
 mod top;
@@ -17,9 +18,11 @@ use crate::plex::radio::Station;
 use crate::plex::sonic::Features;
 use crate::plex::{Album, PlexClient, Track};
 use crate::ui::keymap::Act;
+use crate::ui::when::now_unix;
 pub use best_of::Choices;
 pub use library::{Library, LibraryOutcome};
 pub use pane::{trail, ItemsPane, Pane, TracksPane, TracksSource};
+use preload::Preload;
 use ratatui::widgets::ListState;
 pub use sections::Row;
 use std::collections::{HashMap, HashSet};
@@ -113,6 +116,7 @@ struct PendingOpen {
 #[derive(Default)]
 pub struct DiscoverView {
     pub load: DiscoverLoad,
+    preload: Preload,
     pub shelves: Vec<Shelf>,
     pub stations: Vec<Station>,
     pub rows: Vec<Row>,
@@ -183,7 +187,16 @@ pub(super) async fn run(
 impl App {
     pub(super) fn discover_msg(&mut self, msg: DiscoverMsg) {
         match msg {
-            DiscoverMsg::Loaded(hubs) => self.discover_loaded(hubs),
+            DiscoverMsg::Loaded(hubs) => {
+                self.discover_loaded(hubs);
+                if self.discover.preload == Preload::Asked {
+                    self.discover.preload = Preload::Loaded(now_unix());
+                }
+            }
+            DiscoverMsg::LoadFailed if self.discover.preload == Preload::Asked => {
+                self.discover.preload = Preload::Off;
+                self.discover.load = DiscoverLoad::NotLoaded;
+            }
             DiscoverMsg::LoadFailed => {
                 if self.discover.rows.is_empty() {
                     self.discover_loaded(DiscoverHubs::default());
@@ -211,6 +224,7 @@ impl App {
     }
 
     pub(super) fn open_discover(&mut self) {
+        self.end_preload();
         if matches!(self.discover.load, DiscoverLoad::NotLoaded | DiscoverLoad::Failed) {
             self.request_discover();
         }
