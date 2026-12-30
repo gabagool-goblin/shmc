@@ -23,6 +23,7 @@ mod columns;
 mod consume;
 mod discover;
 mod discover_loading;
+mod discover_preload;
 mod failures;
 mod header;
 mod keys;

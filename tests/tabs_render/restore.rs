@@ -8,7 +8,7 @@ fn keys(ks: &[usize]) -> Vec<String> {
     ks.iter().map(|i| format!("t{i}")).collect()
 }
 
-fn saved(tracks: &[usize], current: Option<usize>, position: f64) -> SavedQueue {
+pub(super) fn saved(tracks: &[usize], current: Option<usize>, position: f64) -> SavedQueue {
     SavedQueue {
         server: SERVER.into(),
         tracks: keys(tracks),
