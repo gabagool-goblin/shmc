@@ -293,13 +293,16 @@ impl App {
                 data.asked_at = 0;
                 return self.transient_err(msg);
             }
-            if let (LibraryOutcome::Tracks(page), true) = (&outcome, list.paged()) {
+            let followed = self.discover.followed == Some(Row::Library(list));
+            if let (LibraryOutcome::Tracks(page), true) = (&outcome, list.paged() && followed) {
                 let pane = self.discover.back.first().unwrap_or(&self.discover.pane);
-                let row = pane.cursor().map_or(0, |(row, _)| row);
                 let more = page.total.is_some_and(|total| total > page.rows);
-                // The cursor's row is not on the first page.
-                if self.discover.followed == Some(Row::Library(list)) && more && row >= page.rows {
-                    return;
+                // The cursor's track may be on a later page.
+                if let (Some((1.., Some(key))), true) = (pane.cursor(), more) {
+                    if page.tracks.iter().all(|t| t.rating_key != key) {
+                        data.asked_at = 0;
+                        return;
+                    }
                 }
             }
             let (generation, asked_at, span) = (data.generation, data.asked_at, data.span);

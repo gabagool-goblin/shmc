@@ -4,6 +4,12 @@ All notable changes to shmc are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- When a Recently played or Top rated list refreshes in Discover, the cursor stays on its track, and new plays no longer take up to 5 more minutes to show.
+
 ## 0.5.2 — 2026-12-29
 
 ### Fixed
