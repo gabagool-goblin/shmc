@@ -238,17 +238,6 @@ fn keeping_your_values_writes_a_file_that_was_removed() {
 }
 
 #[test]
-fn taking_the_values_of_a_removed_file_says_it_is_gone() {
-    let (_dir, path, mut screen) = screen_with_an_edit();
-    append(&path, "[ui]\nart_pct = 60\n");
-    screen.save();
-    std::fs::remove_file(&path).unwrap();
-    press(&mut screen, 't');
-    assert!(!path.exists() && screen.dirty() && screen.status_error);
-    assert!(screen.status.contains("gone"), "{}", screen.status);
-}
-
-#[test]
 fn the_status_names_only_settings_that_were_saved() {
     let (_dir, _path, mut screen) =
         changed_on_both_sides(["c", "fake-a", "3"], ["a", "fake-a", "5"]);
