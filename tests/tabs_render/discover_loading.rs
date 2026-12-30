@@ -236,6 +236,35 @@ async fn a_list_read_again_keeps_a_cursor_below_its_first_page() {
 }
 
 #[tokio::test]
+async fn a_list_read_again_stays_while_its_first_page_lacks_the_cursors_track() {
+    let list = LibraryList::RecentlyPlayed;
+    let (mut app, mut plex) = on_library(0).await;
+    app.handle_msg(page_of(list, 0, 0, numbered(0..100), 200));
+    keys(&mut app, "lG");
+    app.handle_msg(page_of(list, 0, 100, numbered(100..200), 200));
+    let Pane::Tracks(pane) = &mut app.discover.pane else { panic!("no tracks") };
+    pane.state.select(Some(98));
+    keys(&mut app, "h1");
+    app.discover.library.age(list, 600);
+    // Three new plays push the cursor's track off the first page.
+    let newer = |generation| {
+        let rows = numbered(300..303).into_iter().chain(numbered(0..97)).collect();
+        page_of(list, generation, 0, rows, 203)
+    };
+    sent(&mut plex);
+    app.handle_msg(key('2'));
+    app.handle_msg(newer(library_requests(&mut plex)[0].1));
+    let Pane::Tracks(pane) = &app.discover.pane else { panic!("no tracks") };
+    assert_eq!(pane.tracks[pane.state.selected().unwrap()].rating_key, "t98");
+
+    keys(&mut app, "jk");
+    app.follow_discover_at(now_unix());
+    let asked = library_requests(&mut plex).into_iter().find(|r| r.0 == list);
+    app.handle_msg(newer(asked.expect("not asked for again on the next visit").1));
+    assert_eq!(app.discover.tracks()[0].rating_key, "t300");
+}
+
+#[tokio::test]
 async fn never_played_keeps_its_random_albums() {
     const NEVER_PLAYED: usize = 2;
     let list = LibraryList::NeverPlayed;
