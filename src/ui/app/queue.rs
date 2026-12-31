@@ -345,14 +345,12 @@ impl App {
             return;
         }
         let Some(from) = self.real_at(ListRef::Queue) else { return };
-        let to = if dir < 0 {
-            let Some(t) = from.checked_sub(1) else { return };
-            t
-        } else if from + 1 < self.queue.items.len() {
-            from + 1
-        } else {
+        let to = if dir < 0 { from.checked_sub(1) } else { Some(from + 1) };
+        let Some(to) = to.filter(|t| *t < self.queue.items.len()) else {
+            self.put_back_paused_notice();
             return;
         };
+        self.pause_queue_follow();
         let item = self.queue.items.remove(from);
         self.queue.items.insert(to, item);
         self.removed.clear();

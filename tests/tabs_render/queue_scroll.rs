@@ -232,3 +232,99 @@ async fn auto_follow_can_be_disabled() {
         "disabled auto-follow must not move the cursor"
     );
 }
+
+fn followed_queue(app: &mut App, current: Option<usize>) {
+    app.tab = Tab::Queue;
+    app.queue.items = (0..120).map(track).collect();
+    app.current = current;
+    app.queue.state.select(Some(0));
+    app.stopped = current.is_none();
+}
+
+#[tokio::test]
+async fn browsing_with_nothing_playing_does_not_pause_follow() {
+    let mut app = new_app().await;
+    followed_queue(&mut app, None);
+    keys(&mut app, "jj");
+    assert_eq!(app.status, "");
+    app.handle_msg(playlist_pos(40));
+    assert_eq!(app.queue.state.selected(), Some(40));
+}
+
+#[tokio::test]
+async fn only_a_reorder_that_happens_pauses_follow() {
+    for (shuffled, message, cursor) in [(true, "turn shuffle off", 40), (false, "paused", 1)] {
+        let mut app = new_app().await;
+        followed_queue(&mut app, Some(0));
+        app.random = shuffled;
+        keys(&mut app, "J");
+        assert!(app.status.contains(message), "{}", app.status);
+        app.handle_msg(playlist_pos(40));
+        assert_eq!(app.queue.state.selected(), Some(cursor));
+    }
+}
+
+#[tokio::test]
+async fn closing_the_filter_line_says_that_follow_is_paused() {
+    for close in [KeyCode::Esc, KeyCode::Enter] {
+        let mut app = new_app().await;
+        followed_queue(&mut app, Some(0));
+        keys(&mut app, "/7");
+        app.handle_msg(key_code(close));
+        let screen = render(&mut app, 120, 40);
+        assert!(screen.contains("queue follow: paused (o to resume)"), "{close:?}: {screen}");
+    }
+}
+
+#[tokio::test]
+async fn the_g_keys_keep_the_paused_message_or_their_own() {
+    for (pressed, shown) in [("jgg", "queue follow: paused"), ("jgs", "jump: S")] {
+        let mut app = new_app().await;
+        followed_queue(&mut app, Some(0));
+        keys(&mut app, pressed);
+        assert!(app.status.contains(shown), "{pressed}: {}", app.status);
+    }
+}
+
+#[tokio::test]
+async fn follow_is_decided_when_the_filter_line_closes() {
+    for (before, after) in [(Some(0), None), (None, Some(40))] {
+        let mut app = new_app().await;
+        followed_queue(&mut app, before);
+        keys(&mut app, "/");
+        match after {
+            Some(i) => app.handle_msg(playlist_pos(i)),
+            None => app.current = None,
+        }
+        assert_eq!(app.queue.state.selected(), Some(0), "nothing moves the cursor while typing");
+        keys(&mut app, "7");
+        app.handle_msg(key_code(KeyCode::Esc));
+        assert_eq!(app.status.contains("queue follow: paused"), after.is_some(), "{}", app.status);
+        app.handle_msg(playlist_pos(50));
+        let cursor = if after.is_some() { 7 } else { 50 };
+        assert_eq!(app.queue.state.selected(), Some(cursor));
+    }
+}
+
+#[tokio::test]
+async fn reordering_past_an_end_keeps_the_paused_message() {
+    for (from, pressed) in [(118, "JJ"), (1, "KK")] {
+        let mut app = new_app().await;
+        followed_queue(&mut app, Some(50));
+        app.queue.state.select(Some(from));
+        keys(&mut app, pressed);
+        assert!(app.status.contains("queue follow: paused"), "{pressed}: {}", app.status);
+    }
+}
+
+#[tokio::test]
+async fn the_paused_message_outlasts_a_filter_but_not_the_playback() {
+    let mut app = new_app().await;
+    followed_queue(&mut app, Some(0));
+    keys(&mut app, "j/7");
+    app.handle_msg(key_code(KeyCode::Esc));
+    assert!(app.status.contains("queue follow: paused"), "{}", app.status);
+    app.current = None;
+    keys(&mut app, "j");
+    assert_eq!(app.status, "");
+}
