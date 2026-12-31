@@ -158,7 +158,7 @@ impl App {
             self.browser.albums.state.select(Some(pos));
             self.browser.focus = BrowserCol::Tracks;
             self.load_tracks(album_key);
-            self.pending_goto = Some(pg); // the tracks select the row
+            self.pending_goto = Some(pg);
         } else {
             self.goto_tab(pg.from);
             self.transient_err("Album not found in library".into());
@@ -461,7 +461,6 @@ impl App {
         }
     }
 
-    /// `g <letter>`: first visible row whose title starts with it.
     pub(super) fn jump_to_letter(&mut self, needle: char) {
         let l = self.active_list();
         if matches!(l, ListRef::Help) {
@@ -531,7 +530,6 @@ impl App {
         }
     }
 
-    /// `o`; in the Queue it also resumes auto-follow.
     pub(super) fn jump_to_playing(&mut self) {
         let Some(cur) = self.current else {
             self.transient("nothing playing".into());
@@ -541,7 +539,7 @@ impl App {
         let center = self.ui.center_cursor;
         let in_queue = self.active_list() == ListRef::Queue;
         if in_queue {
-            self.queue_follow = self.ui.auto_follow;
+            self.queue_follow.on = self.ui.auto_follow;
         }
         match self.active_list() {
             ListRef::Queue => {
@@ -550,7 +548,6 @@ impl App {
                     return;
                 };
                 self.queue.state.select(Some(p));
-                // with auto-follow off `o` still jumps, once
                 if self.ui.auto_follow {
                     self.scroll.pin_top(ScrollId::Queue);
                     self.transient("queue follow: on".into());

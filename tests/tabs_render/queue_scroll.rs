@@ -57,7 +57,6 @@ async fn queue_follow_pins_playing_until_browse() {
     assert_eq!(app.scroll.offset(ScrollId::Queue), 110);
 }
 
-/// The first step after `o` moves one row, not back by the scrolloff margin.
 #[tokio::test]
 async fn first_step_after_o_does_not_scroll() {
     let mut app = new_app().await;
@@ -88,14 +87,12 @@ async fn first_step_after_o_does_not_scroll() {
         );
     }
 
-    // the margin scrolls one row, then normal scrolling resumes
     app.handle_msg(key('j'));
     let _ = render(&mut app, 120, 40);
     assert_eq!(app.queue.state.selected(), Some(first_scroll));
     assert_eq!(app.scroll.offset(ScrollId::Queue), 81);
 }
 
-/// A move before the `o` pin is drawn scrolls normally, auto-follow on or off.
 #[tokio::test]
 async fn move_after_o_does_not_repin_row() {
     for follow in [true, false] {
@@ -195,15 +192,14 @@ async fn auto_follow_can_be_disabled() {
     app.queue.state.select(Some(0));
     app.stopped = false;
 
-    app.handle_msg(key('j'));
-    assert!(app.status.contains("queue follow: paused"));
-    app.handle_msg(key('j'));
-    assert!(app.status.is_empty(), "an already-paused follow must not spam the status line");
+    for _ in 0..3 {
+        app.handle_msg(key('j'));
+        assert!(app.status.contains("queue follow: paused"), "{:?}", app.status);
+    }
 
     app.handle_msg(key('o'));
     assert_eq!(app.status, "queue follow: on");
 
-    // with the option off, `o` jumps once but does not stay armed
     app.current = Some(80);
     app.ui.auto_follow = false;
     app.handle_msg(key('o'));
