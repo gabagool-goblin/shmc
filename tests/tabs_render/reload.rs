@@ -6,7 +6,6 @@ use ratatui::style::Color;
 use shmc::ui::app::reload::Reload;
 use shmc::ui::theme;
 
-/// A save sets the process-wide theme and look; this puts them back.
 pub(super) struct AppearanceGuard(theme::Theme, theme::Look);
 
 impl AppearanceGuard {
@@ -173,4 +172,18 @@ async fn turning_previews_off_closes_the_shown_playlist() {
     let asked =
         sent(&mut plex).into_iter().any(|c| matches!(c, PlexCmd::LoadPlaylistPreview { .. }));
     assert!(!asked, "a preview with previews off");
+}
+
+#[tokio::test]
+async fn a_save_that_closes_the_playlist_waits_for_the_filter_being_typed() {
+    let (mut app, _plex) = writable_app().await;
+    let _appearance = AppearanceGuard::new();
+    open_playlist(&mut app, false, 5);
+    keys(&mut app, "/a");
+    app.handle_msg(saved("[plex]\nallow_writes = true\n[ui]\npreview_tracks = 0\n", &[]));
+    keys(&mut app, "ia");
+    assert!(app.queue.items.is_empty());
+    assert_eq!(app.playlists.tracks.filter.text, "aia");
+    app.handle_msg(key_code(KeyCode::Esc));
+    assert_eq!(app.playlists.focus, PlaylistsCol::List);
 }

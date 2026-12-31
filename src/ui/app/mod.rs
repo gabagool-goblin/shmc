@@ -235,7 +235,6 @@ impl Default for PlaylistsView {
     }
 }
 
-/// The Search tab's album view or similar tracks list; never touches the queue.
 pub struct SearchDetail {
     pub key: String,
     pub label: String,
@@ -253,13 +252,11 @@ pub struct SearchState {
     pub focused: bool,
     pub hits: Vec<SearchHit>,
     pub state: TableState,
-    /// The search whose results still apply.
     pub awaited_query: Option<String>,
     /// Oldest first.
     pub history: Vec<String>,
     history_pos: Option<usize>,
     pub list_request: Option<ListRequest>,
-    /// List replies that arrived while text was being typed.
     held: Vec<Msg>,
     /// Set while `hits` are a similar albums or artists list, not a search result.
     pub similar: Option<SimilarHits>,
@@ -282,16 +279,13 @@ pub struct ArtState {
     pub protocol: Option<ratatui_image::protocol::Protocol>,
     pub shown_rect: Option<ratatui::layout::Rect>,
     pub prepared_rect: Option<ratatui::layout::Rect>,
-    /// The cover stays out until then.
     pub hold_until: Option<Instant>,
     /// The Queue tab was left since the cover was last on screen.
     pub away: bool,
     /// The protocol was rendered this frame; reported when a draw is slow.
     pub emitted: bool,
-    /// The path `img` came from; the same path is never loaded again.
     pub thumb: Option<String>,
     pub file: Option<PathBuf>,
-    /// A path with a `LoadThumb` in flight.
     pub requested: Option<String>,
 }
 
@@ -401,7 +395,6 @@ pub struct App {
     saving: bool,
     /// Dropping it wakes the timer thread so it exits.
     sleep_cancel: Option<Sender<()>>,
-    /// App-side: each track leaves the queue once it finishes.
     pub consume: bool,
     pending_playlist: Option<PendingPlaylist>,
     pending_clear: Option<PendingClear>,
@@ -410,7 +403,6 @@ pub struct App {
     pub clear_key_rest: Duration,
     pending_rating: Option<rating::PendingRating>,
     playlist_edit: playlist_edit::PlaylistEditor,
-    /// Ratings known per rating key, from a track's metadata or a confirmed write.
     pub ratings: HashMap<String, Option<u8>>,
     rating_writes: rating::RatingWrites,
     pub allow_writes: bool,
@@ -418,12 +410,10 @@ pub struct App {
     pub reporter: Option<UnboundedSender<crate::plex::report::Report>>,
     pub mpris: mpris::Mpris,
     report: Option<report::TrackReport>,
-    /// The playlist still arriving after its first page.
     playlist_load: Option<PlaylistLoad>,
     queue_seq: QueueSeq,
     pub radio: Option<ActiveRadio>,
     pub adventure: Adventure,
-    /// After this long a y/n question lapses and the key goes through.
     pub confirm_timeout_secs: u64,
     preview_epoch: u64,
     /// Not asked again while it stays highlighted.

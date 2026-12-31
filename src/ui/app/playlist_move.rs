@@ -199,12 +199,14 @@ impl App {
         self.refresh_playlist_preview(&id);
     }
 
-    /// Sends a pending move and waits up to `limit` with mpv paused; false if a change failed or got no answer.
+    /// Waits up to `limit` with mpv paused; false if a change failed or got no answer.
     pub fn finish_playlist_edits(
         &mut self,
         rx: &mut UnboundedReceiver<Msg>,
         limit: std::time::Duration,
     ) -> bool {
+        self.should_quit = true;
+        self.release_lists();
         self.send_pending_move();
         let deadline = std::time::Instant::now() + limit;
         let left = |a: &App| {
