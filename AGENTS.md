@@ -133,7 +133,9 @@
   only when the visualizer shows.
 - Album art is aspect-fit and centred in pixels in the art area; only the
   cells the cover touches are sent, the cover at its pixel offset inside them,
-  never centred by whole cells. The painted rect (`shown_rect`) is
+  never centred by whole cells. On Kitty, `album_art.max_size_px` only lowers
+  the pixels sent: the rect stays that of the full-size cover, and the
+  terminal scales it up. The painted rect (`shown_rect`) is
   cached and skipped on later frames, never re-sent; it resets on a resize or
   on leaving the Queue, then redraws after `hold_until`. The same `art.thumb`
   is never reloaded.

@@ -278,12 +278,11 @@ pub const COVER_DWELL: std::time::Duration = std::time::Duration::from_millis(12
 #[derive(Default)]
 pub struct ArtState {
     pub img: Option<Arc<DynamicImage>>,
-    pub protocol: Option<ratatui_image::protocol::StatefulProtocol>,
-    /// Where the cover was painted; later frames skip those cells, not re-send it.
+    pub protocol: Option<ratatui_image::protocol::Protocol>,
     pub shown_rect: Option<ratatui::layout::Rect>,
-    /// The rect `protocol` was pre-centred and encoded for.
+    /// The rect `protocol` was encoded for.
     pub prepared_rect: Option<ratatui::layout::Rect>,
-    /// Re-sending the image in a draw holds the screen, so it stays out until then.
+    /// The cover stays out until then.
     pub hold_until: Option<Instant>,
     /// The Queue tab was left since the cover was last on screen.
     pub away: bool,
