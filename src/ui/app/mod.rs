@@ -20,6 +20,7 @@ mod activate;
 mod adventure;
 mod discover;
 mod events;
+mod follow;
 mod input;
 mod leveling;
 mod list;
