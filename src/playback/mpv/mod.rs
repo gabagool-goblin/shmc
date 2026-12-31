@@ -194,13 +194,17 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
 
     let log_done = log_pipe.map(spawn_log_reader);
 
-    if let Err(e) = wait_until_ready(&mut reader, &mut write_half, &mut child).await {
-        let _ = child.start_kill();
-        if let (Some(fifo), Some(done)) = (&fifo_path, &log_done) {
-            abandon_log_pipe(fifo, done).await;
+    let opens_edl = match wait_until_ready(&mut reader, &mut write_half, &mut child).await {
+        Ok(opens_edl) => opens_edl,
+        Err(e) => {
+            let _ = child.start_kill();
+            if let (Some(fifo), Some(done)) = (&fifo_path, &log_done) {
+                abandon_log_pipe(fifo, done).await;
+            }
+            return Err(e);
         }
-        return Err(e);
-    }
+    };
+    let tags = cfg!(target_os = "macos") && opens_edl;
 
     let volume = cfg.volume;
     let (kill, kill_requests) = unbounded_channel();
@@ -276,7 +280,7 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
 
         let mut closed = false;
         while let Some(cmd) = rx.recv().await {
-            for line in cmd_to_lines(cmd) {
+            for line in cmd_to_lines(cmd, tags) {
                 // Never log the payload: `loadfile` carries the token.
                 debug!(cmd = %command_name(&line), len = line.len(), "mpv send");
                 if write_half.write_all(line.as_bytes()).await.is_err()
@@ -376,26 +380,34 @@ async fn run_until_exit(
 
 const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Until mpv answers: a bad option ends it before that.
+/// Until mpv answers: a bad option ends it before that. Returns whether it can open an EDL.
 async fn wait_until_ready(
     reader: &mut (impl AsyncBufRead + Unpin),
     writer: &mut (impl AsyncWrite + Unpin),
     child: &mut Child,
-) -> Result<()> {
-    let request = json!({"command": ["get_property", "pid"], "request_id": 0});
+) -> Result<bool> {
     let answered = async {
-        writer.write_all(format!("{request}\n").as_bytes()).await?;
-        let mut line = Vec::new();
-        while reader.read_until(b'\n', &mut line).await? > 0 {
-            if parse_reply(&String::from_utf8_lossy(&line)).is_some() {
-                return Ok(true);
-            }
-            line.clear();
+        let mut opens_edl = true;
+        for (option, default) in [("demuxer", json!("")), ("access-references", json!(true))] {
+            let name = format!("options/{option}");
+            let request = json!({"command": ["get_property", name], "request_id": 0});
+            writer.write_all(format!("{request}\n").as_bytes()).await?;
+            let mut line = Vec::new();
+            let value = loop {
+                line.clear();
+                if reader.read_until(b'\n', &mut line).await? == 0 {
+                    return Ok(None);
+                }
+                if let Some((_, value)) = parse_reply(&String::from_utf8_lossy(&line)) {
+                    break value;
+                }
+            };
+            opens_edl &= value.is_ok_and(|value| value == default);
         }
-        std::io::Result::Ok(false)
+        std::io::Result::Ok(Some(opens_edl))
     };
     match tokio::time::timeout(START_TIMEOUT, answered).await {
-        Ok(Ok(true)) => Ok(()),
+        Ok(Ok(Some(opens_edl))) => Ok(opens_edl),
         Ok(_) => {
             let status = match tokio::time::timeout(START_TIMEOUT, child.wait()).await {
                 Ok(Ok(status)) => status.to_string(),
