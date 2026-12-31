@@ -20,7 +20,7 @@ The default icons require a [Nerd Font](https://www.nerdfonts.com). shmc cannot 
 
 ## No album art
 
-`shmc config --check` reports the image protocol detected in your terminal. If album art is missing or garbled with `album_art.backend = "auto"`, set it to a supported protocol: `kitty`, `iterm2` or `sixel`.
+`shmc config --check` reports the image protocol detected in your terminal. If album art is missing, blocky or garbled with `album_art.backend = "auto"`, set it to a supported protocol: `kitty`, `iterm2` or `sixel`.
 
 You can also use `halfblocks`, which works without image protocol support but produces lower-resolution art.
 

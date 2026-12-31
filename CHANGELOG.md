@@ -8,6 +8,7 @@ All notable changes to shmc are documented here. The format follows
 
 ### Changed
 
+- With `album_art.backend = "auto"`, a Kitty or Sixel terminal that doesn't report its cell size now shows half-block covers; set `backend` to `kitty` or `sixel` there.
 - Discover's shelves and stations load in the background after shmc starts, so the tab opens at once.
 
 ### Fixed
