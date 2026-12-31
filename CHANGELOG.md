@@ -21,6 +21,7 @@ All notable changes to shmc are documented here. The format follows
 - A long playlist that is still loading no longer replaces or clears an error on the screen.
 - Selecting with `v` in the Queue no longer takes in another track when the playing track changes.
 - Typing in the Queue's `/` filter goes on when a playlist or album arrives; the filter used to close, and the next letters ran as keys, so `d` removed a track.
+- Tracks added with `i` that arrive while you are in the Queue leave the cursor and a `v` selection on their own tracks, so `d` no longer removes a track that was just added.
 - mpv quits when shmc is killed outright, by `kill -9` or when memory runs out; it used to keep playing with no player to stop it.
 - mpv's own log can no longer reach the cache folder with the Plex token in it when shmc cannot read the log pipe.
 

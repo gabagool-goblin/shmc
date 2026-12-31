@@ -1,4 +1,6 @@
-use super::{App, Confirm, ListRef, PendingClear, QueueAction, ShuffleSnapshot, Visual, MAX_UNDO};
+use super::{
+    App, Confirm, ListRef, PendingClear, QueueAction, ShuffleSnapshot, Tab, Visual, MAX_UNDO,
+};
 use crate::playback::{LoadItem, MpvCmd};
 use crate::plex::{AudioInfo, Track};
 use crate::ui::keymap::{Act, KeyCtx};
@@ -139,7 +141,6 @@ impl App {
         }
     }
 
-    /// Returns how many could be added.
     pub(super) fn append_playable(&mut self, tracks: Vec<Track>) -> usize {
         let (playable, items) = self.playable(tracks);
         let n = playable.len();
@@ -202,7 +203,6 @@ impl App {
         self.queue_seq.supersede();
     }
 
-    /// True, with a message, while a playlist loads.
     pub(super) fn refuse_while_loading(&mut self) -> bool {
         let Some(l) = &self.playlist_load else { return false };
         let msg = if l.landed {
@@ -273,14 +273,34 @@ impl App {
         let append_at = self.queue.items.len();
         self.expect_pos = None;
         self.extend_shuffle_snapshot(&playable);
+        let on_screen = (self.tab == Tab::Queue).then(|| self.real_at(ListRef::Queue)).flatten();
         let _ = self.mpv.tx.send(MpvCmd::Insert { index, append_at, items });
         self.queue.items.splice(index..index, playable);
         self.removed.clear();
-        self.drop_visual(ListRef::Queue);
         self.failed_at = None;
         self.refilter(ListRef::Queue);
-        self.select_queue_row(index);
+        match on_screen {
+            Some(cursor) => self.keep_rows_over_insert(cursor, index, n),
+            None => {
+                self.drop_visual(ListRef::Queue);
+                self.select_queue_row(index);
+            }
+        }
         self.transient(format!("queued next: {n} track{}", if n == 1 { "" } else { "s" }));
+    }
+
+    /// A selection with the new tracks inside it ends, or `d` would remove them too.
+    fn keep_rows_over_insert(&mut self, cursor: usize, index: usize, n: usize) {
+        let shifted = |i: usize| if i >= index { i + n } else { i };
+        self.visual = self.visual.and_then(|v| {
+            if v.list != ListRef::Queue {
+                return Some(v);
+            }
+            let split = (v.anchor >= index) != (cursor >= index);
+            let shown = (index..index + n).any(|i| self.queue.filter.cursor_of(i).is_some());
+            (!(split && shown)).then(|| Visual { anchor: shifted(v.anchor), ..v })
+        });
+        self.select_queue_row(shifted(cursor));
     }
 
     /// The cursor counts filtered rows, so a hidden row keeps the old cursor, clamped.
@@ -332,7 +352,6 @@ impl App {
         self.follow_queue();
     }
 
-    /// Where index `i` lands when the entry at `from` moves to `to`.
     fn shifted(i: usize, from: usize, to: usize) -> usize {
         if i == from {
             to
