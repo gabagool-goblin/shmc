@@ -8,12 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// A socket path has room for about 100 bytes, and macOS's own temp directory uses half.
-fn short_dir() -> tempfile::TempDir {
-    tempfile::tempdir_in("/tmp").unwrap()
-}
-
-/// Ten seconds of silence, for a track that keeps playing.
 fn wav() -> Vec<u8> {
     let data = vec![128u8; 80_000];
     let mut out = b"RIFF".to_vec();
@@ -34,7 +28,6 @@ fn wav() -> Vec<u8> {
     out
 }
 
-/// Answers every request with the same track, or with its audio.
 fn plex() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -84,7 +77,6 @@ fn set_size(tty: &OwnedFd, rows: u16, cols: u16) {
     assert_eq!(unsafe { libc::ioctl(tty.as_raw_fd(), libc::TIOCSWINSZ, &size) }, 0);
 }
 
-/// A running player: keys go to `keys`, and what it draws comes out of `screen`.
 struct Player {
     child: Child,
     keys: Option<std::fs::File>,
@@ -93,7 +85,6 @@ struct Player {
 }
 
 impl Player {
-    /// Started with a saved queue of one track; `config` is added to the file.
     fn start(home: &Path, config: &str) -> Self {
         let server = plex();
         let queue = queue_file(home);
@@ -161,7 +152,7 @@ impl Player {
         unsafe { libc::kill(self.child.id() as i32, signal) };
     }
 
-    /// The exit code and what was written to stderr; the terminal must be read or gone.
+    /// The exit code and stderr.
     fn end(&mut self) -> (Option<i32>, String) {
         let mut status = None;
         self.wait_until("exit", |p| {
@@ -177,15 +168,6 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        // A killed player would leave its mpv running.
-        for _ in 0..100 {
-            if !matches!(self.child.try_wait(), Ok(None)) {
-                return;
-            }
-            self.signal(libc::SIGTERM);
-            self.read_screen();
-            std::thread::sleep(Duration::from_millis(50));
-        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -200,7 +182,7 @@ const NO_CAVA: &str = "[cava]\nenabled = false\n";
 
 #[test]
 fn a_closed_window_still_saves_the_queue() {
-    let home = short_dir();
+    let home = tempfile::tempdir().unwrap();
     let mut player = Player::start(home.path(), NO_CAVA);
     player.screen = None;
     player.press("C");
@@ -212,7 +194,7 @@ fn a_closed_window_still_saves_the_queue() {
 
 #[test]
 fn a_signal_sets_the_exit_status_when_the_terminal_is_gone() {
-    let home = short_dir();
+    let home = tempfile::tempdir().unwrap();
     let mut player = Player::start(home.path(), NO_CAVA);
     player.screen = None;
     player.signal(libc::SIGHUP);
@@ -221,7 +203,7 @@ fn a_signal_sets_the_exit_status_when_the_terminal_is_gone() {
 
 #[test]
 fn a_signal_ends_a_player_that_cannot_draw() {
-    let home = short_dir();
+    let home = tempfile::tempdir().unwrap();
     let mut player = Player::start(home.path(), NO_CAVA);
     // Unread output fills the terminal, and the next draw waits for good.
     for _ in 0..40 {
@@ -245,7 +227,7 @@ fn a_signal_ends_a_player_that_cannot_draw() {
 #[test]
 fn a_cava_that_is_still_starting_ends_with_the_player() {
     use std::os::unix::fs::PermissionsExt;
-    let home = short_dir();
+    let home = tempfile::tempdir().unwrap();
     let pid_file = home.path().join("cava.pid");
     let cava = home.path().join("cava");
     std::fs::write(
@@ -274,8 +256,38 @@ fn a_cava_that_is_still_starting_ends_with_the_player() {
 }
 
 #[test]
+fn mpv_ends_with_a_killed_player() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let pid_file = home.path().join("mpv.pid");
+    let mpv = home.path().join("mpv");
+    std::fs::write(
+        &mpv,
+        format!("#!/bin/sh\necho $$ > '{}'\nexec mpv \"$@\"\n", pid_file.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&mpv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut player =
+        Player::start(home.path(), &format!("path = \"{}\"\n{NO_CAVA}", mpv.display()));
+    let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+    assert!(alive(pid));
+    player.signal(libc::SIGKILL);
+    player.child.wait().unwrap();
+    let killed = Instant::now();
+    while alive(pid) && killed.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let left = alive(pid);
+    if left {
+        // SAFETY: the test's own mpv, seen alive just above.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    assert!(!left, "mpv outlived the player");
+}
+
+#[test]
 fn the_player_refuses_an_output_that_is_not_a_terminal() {
-    let home = short_dir();
+    let home = tempfile::tempdir().unwrap();
     let out = home.path().join("out");
     let (_keys, input) = terminal();
     let config = "[plex]\nserver = \"http://127.0.0.1:1\"\ntoken = \"faketoken\"\n\

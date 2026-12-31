@@ -8,54 +8,39 @@ pub use protocol::{LoadItem, MediaKey, MpvCmd, MpvEvent};
 use super::leveling::{self, Leveling};
 use crate::config::MpvConfig;
 use anyhow::{Context, Result};
-use log::{
-    abandon_log_pipe, mpv_log_pipe, spawn_log_reader, touched_longer_ago_than, STALE_SOCKET_MAX_AGE,
-};
+use log::{abandon_log_pipe, mpv_log_pipe, spawn_log_reader};
 use protocol::{cmd_to_lines, command_name, parse_event, parse_reply, MEDIA_KEYS};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::os::fd::{AsRawFd, RawFd};
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 use tracing::{debug, error, info, warn};
 
-struct SocketCleanup(PathBuf);
-
-impl Drop for SocketCleanup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 #[derive(Clone)]
 pub struct MpvHandle {
     pub tx: UnboundedSender<MpvCmd>,
-    inner: std::sync::Arc<tokio::sync::Mutex<Child>>,
-    sock: PathBuf,
+    kill: UnboundedSender<oneshot::Sender<()>>,
     pub ignored_setting: Option<String>,
     pub script_unwritten: bool,
     pending: std::sync::Arc<Pending>,
     next_request: std::sync::Arc<AtomicU64>,
     quitting: std::sync::Arc<AtomicBool>,
-    _socket: std::sync::Arc<SocketCleanup>,
 }
 
 impl MpvHandle {
     pub async fn shutdown(&self) {
         self.quitting.store(true, Ordering::Relaxed);
-        let mut child = self.inner.lock().await;
-        let _ = child.start_kill();
-        // A killed mpv cannot unlink its own socket.
-        let _ = std::fs::remove_file(&self.sock);
-    }
-
-    pub fn socket_path(&self) -> &std::path::Path {
-        &self.sock
+        let (killed, done) = oneshot::channel();
+        if self.kill.send(killed).is_ok() {
+            let _ = done.await;
+        }
     }
 
     pub async fn get_property(&self, name: &str) -> Result<Value> {
@@ -88,7 +73,7 @@ pub const LEVELING_READY: &str = "user-data/shmc/leveling";
 /// The arguments, and the `extra_args` entry that was dropped.
 fn build_args(
     cfg: &MpvConfig,
-    sock: &Path,
+    ipc: RawFd,
     fifo: Option<&Path>,
     script: Option<&Path>,
 ) -> (Vec<String>, Option<String>) {
@@ -106,7 +91,7 @@ fn build_args(
         "--ytdl=no".into(),
         "--volume-max=100".into(),
         "--msg-level=all=warn".into(),
-        format!("--input-ipc-server={}", sock.display()),
+        format!("--input-ipc-client=fd://{ipc}"),
     ];
     if let Some(script) = script {
         args.push(format!("--script={}", script.display()));
@@ -149,8 +134,12 @@ fn build_args(
 }
 
 pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvEvent>)> {
-    let sock = socket_path_from(crate::cache::private_run_dir())?;
-    let _ = std::fs::remove_file(&sock);
+    // mpv quits when shmc's end closes, and the system closes it even when shmc is killed.
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().context("cannot connect to mpv")?;
+    let ipc = theirs.as_raw_fd();
+    ours.set_nonblocking(true)?;
+    let (read_half, mut write_half) = UnixStream::from_std(ours)?.into_split();
+    let mut reader = BufReader::new(read_half);
 
     // Must exist before mpv starts: `--log-file` blocks until a reader is there.
     let log_pipe = mpv_log_pipe();
@@ -167,12 +156,8 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
         })
         .flatten();
     let script_unwritten = wants_script && script.is_none();
-    let (args, ignored_setting) = build_args(
-        cfg,
-        &sock,
-        log_pipe.as_ref().map(|pipe| pipe.fifo.as_path()),
-        script.as_deref(),
-    );
+    let (args, ignored_setting) =
+        build_args(cfg, ipc, log_pipe.as_ref().map(|pipe| pipe.fifo.as_path()), script.as_deref());
 
     let mut command = Command::new(&cfg.path);
     command
@@ -183,7 +168,15 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
         .kill_on_drop(true);
     #[cfg(target_os = "macos")]
     command.env("MallocLargeCache", "0");
-    let child = match command
+    // Not on stdin: a program that mpv starts reads the same stdin, and would take commands.
+    // SAFETY: fcntl is allowed between fork and exec, and `theirs` is open until after the spawn.
+    unsafe {
+        command.pre_exec(move || match libc::fcntl(ipc, libc::F_SETFD, 0) {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+    let mut child = match command
         .spawn()
         .with_context(|| format!("cannot start mpv at {}; is it installed?", cfg.path))
     {
@@ -195,27 +188,27 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
             return Err(e);
         }
     };
-    info!(pid = child.id(), sock = %sock.display(), "mpv spawned");
+    // An open copy here would hide an mpv that exits.
+    drop(theirs);
+    info!(pid = child.id(), "mpv spawned");
 
     let log_done = log_pipe.map(spawn_log_reader);
 
-    let volume = cfg.volume;
-    let inner = std::sync::Arc::new(tokio::sync::Mutex::new(child));
-
-    let stream = match connect_with_retry(&sock, std::time::Duration::from_secs(5), &inner).await {
-        Ok(stream) => stream,
-        Err(e) => {
-            let _ = inner.lock().await.start_kill();
-            let _ = std::fs::remove_file(&sock);
-            if let (Some(fifo), Some(done)) = (&fifo_path, &log_done) {
-                abandon_log_pipe(fifo, done).await;
-            }
-            return Err(e.context("connecting to mpv IPC socket"));
+    if let Err(e) = wait_until_ready(&mut reader, &mut write_half, &mut child).await {
+        let _ = child.start_kill();
+        if let (Some(fifo), Some(done)) = (&fifo_path, &log_done) {
+            abandon_log_pipe(fifo, done).await;
         }
-    };
+        return Err(e);
+    }
 
-    // mpv creates the node with its own umask.
-    let _ = crate::cache::set_private(&sock);
+    let volume = cfg.volume;
+    let (kill, kill_requests) = unbounded_channel();
+    let (exited_tx, exited) = oneshot::channel();
+    tokio::spawn(async move {
+        run_until_exit(child, kill_requests).await;
+        let _ = exited_tx.send(());
+    });
 
     let (tx, mut rx) = unbounded_channel::<MpvCmd>();
     let (etx, erx) = unbounded_channel::<MpvEvent>();
@@ -228,8 +221,6 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
     let writer_pending = pending.clone();
 
     tokio::spawn(async move {
-        let (read_half, mut write_half) = stream.into_split();
-
         for (id, name) in [
             (1, "time-pos"),
             (2, "pause"),
@@ -269,7 +260,17 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
         let _ = etx.send(MpvEvent::Ready);
 
         let reader = tokio::spawn(async move {
-            read_events(read_half, &reader_pending, &etx, &reader_quitting).await;
+            let events = read_events(reader, &reader_pending, &etx, &reader_quitting);
+            tokio::pin!(events);
+            tokio::select! {
+                () = &mut events => {}
+                // A program that mpv started can hold the socket open after mpv is gone.
+                _ = exited => {
+                    if tokio::time::timeout(LAST_EVENTS_TIMEOUT, events).await.is_err() {
+                        let _ = etx.send(MpvEvent::Shutdown);
+                    }
+                }
+            }
             reader_pending.lock().await.clear();
         });
 
@@ -301,30 +302,19 @@ pub async fn spawn(cfg: &MpvConfig) -> Result<(MpvHandle, UnboundedReceiver<MpvE
     });
 
     Ok((
-        MpvHandle {
-            tx,
-            inner,
-            quitting,
-            _socket: std::sync::Arc::new(SocketCleanup(sock.clone())),
-            sock,
-            ignored_setting,
-            script_unwritten,
-            pending,
-            next_request,
-        },
+        MpvHandle { tx, kill, quitting, ignored_setting, script_unwritten, pending, next_request },
         erx,
     ))
 }
 
 type Pending = tokio::sync::Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>;
 
-async fn read_events<R: tokio::io::AsyncRead + Unpin>(
-    read: R,
+async fn read_events(
+    mut reader: impl AsyncBufRead + Unpin,
     pending: &Pending,
     etx: &UnboundedSender<MpvEvent>,
     quitting: &AtomicBool,
 ) {
-    let mut reader = BufReader::new(read);
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -364,61 +354,60 @@ async fn read_events<R: tokio::io::AsyncRead + Unpin>(
     }
 }
 
-/// In the 0700 run dir, never the temp dir: mpv's IPC can read the token URLs.
-fn socket_path_from(run_dir: std::io::Result<PathBuf>) -> Result<PathBuf> {
-    let dir = run_dir.map_err(|e| {
-        anyhow::anyhow!("cannot create a private directory for the mpv socket: {e}")
-    })?;
-    remove_stale_sockets(&dir, STALE_SOCKET_MAX_AGE);
-    static SPAWNED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = SPAWNED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let sock = dir.join(format!("shmc-mpv-{}-{n}.sock", std::process::id()));
-    std::os::unix::net::SocketAddr::from_pathname(&sock)
-        .with_context(|| format!("cannot use {} as mpv's socket", sock.display()))?;
-    Ok(sock)
-}
+/// What mpv wrote before it exited is already in the socket.
+const LAST_EVENTS_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
 
-fn remove_stale_sockets(dir: &Path, max_age: std::time::Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let now = std::time::SystemTime::now();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !name.starts_with("shmc-mpv-") || !name.ends_with(".sock") {
-            continue;
-        }
-        let path = entry.path();
-        if !touched_longer_ago_than(&path, now, max_age) {
-            continue;
-        }
-        if std::os::unix::net::UnixStream::connect(&path).is_err() {
-            let _ = std::fs::remove_file(&path);
+/// Kills mpv on a request, or once every handle is gone.
+async fn run_until_exit(
+    mut child: Child,
+    mut kill_requests: UnboundedReceiver<oneshot::Sender<()>>,
+) {
+    tokio::select! {
+        status = child.wait() => info!(?status, "mpv ended"),
+        killed = kill_requests.recv() => {
+            let _ = child.start_kill();
+            if let Some(killed) = killed {
+                let _ = killed.send(());
+            }
+            let _ = child.wait().await;
         }
     }
 }
 
-async fn connect_with_retry(
-    sock: &PathBuf,
-    timeout: std::time::Duration,
-    child: &tokio::sync::Mutex<Child>,
-) -> Result<UnixStream> {
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        match UnixStream::connect(sock).await {
-            Ok(s) => return Ok(s),
-            Err(e) => {
-                if let Ok(Some(status)) = child.lock().await.try_wait() {
-                    anyhow::bail!(
-                        "mpv exited before it was ready ({status}); see 'shmc log' and mpv.extra_args"
-                    );
-                }
-                if std::time::Instant::now() > deadline {
-                    return Err(anyhow::anyhow!("timeout waiting for {}: {e}", sock.display()));
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Until mpv answers: a bad option ends it before that.
+async fn wait_until_ready(
+    reader: &mut (impl AsyncBufRead + Unpin),
+    writer: &mut (impl AsyncWrite + Unpin),
+    child: &mut Child,
+) -> Result<()> {
+    let request = json!({"command": ["get_property", "pid"], "request_id": 0});
+    let answered = async {
+        writer.write_all(format!("{request}\n").as_bytes()).await?;
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line).await? > 0 {
+            if parse_reply(&String::from_utf8_lossy(&line)).is_some() {
+                return Ok(true);
             }
+            line.clear();
+        }
+        std::io::Result::Ok(false)
+    };
+    match tokio::time::timeout(START_TIMEOUT, answered).await {
+        Ok(Ok(true)) => Ok(()),
+        Ok(_) => {
+            let status = match tokio::time::timeout(START_TIMEOUT, child.wait()).await {
+                Ok(Ok(status)) => status.to_string(),
+                _ => "no exit status".into(),
+            };
+            anyhow::bail!(
+                "mpv exited before it was ready ({status}); see 'shmc log', mpv.path and \
+                 mpv.extra_args"
+            )
+        }
+        Err(_) => {
+            anyhow::bail!("mpv did not answer; see 'shmc log', mpv.path and mpv.extra_args")
         }
     }
 }
@@ -428,94 +417,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn socket_lives_in_private_run_dir() {
-        let run = crate::cache::private_run_dir().expect("create the run dir");
-        let sock = socket_path_from(Ok(run.clone())).expect("a socket path");
-        assert_eq!(
-            sock.parent(),
-            Some(run.as_path()),
-            "the IPC socket must not land in the system temp dir"
-        );
-        let name = sock.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(
-            name.starts_with("shmc-mpv-") && name.ends_with(".sock"),
-            "unexpected socket name {name}"
-        );
-    }
-
-    #[test]
-    fn no_private_dir_means_no_socket() {
-        let err = socket_path_from(Err(std::io::Error::other("denied")))
-            .expect_err("must not fall back to the system temp dir");
-        assert!(
-            format!("{err:#}").contains("cannot create a private directory for the mpv socket"),
-            "{err:#}"
-        );
-    }
-
-    #[test]
-    fn a_path_too_long_for_a_socket_is_reported() {
-        let dir = |n: usize| PathBuf::from(format!("/{}", "d".repeat(n)));
-        assert!(socket_path_from(Ok(dir(75))).is_ok());
-        let err = socket_path_from(Ok(dir(120))).unwrap_err();
-        assert!(format!("{err:#}").contains("as mpv's socket"), "{err:#}");
-    }
-
-    #[test]
-    fn socket_names_are_unique_per_spawn() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = || socket_path_from(Ok(tmp.path().to_path_buf())).unwrap();
-        assert_ne!(path(), path());
-    }
-
-    #[test]
-    fn only_stale_sockets_are_removed() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dead = tmp.path().join("shmc-mpv-1-1.sock");
-        std::fs::write(&dead, b"").unwrap();
-        age_by(&dead, std::time::Duration::from_secs(3600));
-        let live = tmp.path().join("shmc-mpv-2-2.sock");
-        let _listener = std::os::unix::net::UnixListener::bind(&live).unwrap();
-        let other = tmp.path().join("unrelated.sock");
-        std::fs::write(&other, b"").unwrap();
-        age_by(&other, std::time::Duration::from_secs(3600));
-
-        remove_stale_sockets(tmp.path(), STALE_SOCKET_MAX_AGE);
-
-        assert!(!dead.exists(), "a stale socket must be cleaned up");
-        assert!(live.exists(), "a running mpv's socket must not be removed");
-        assert!(other.exists(), "only shmc's own sockets may be touched");
-    }
-
-    #[test]
-    fn fresh_unanswered_socket_kept() {
-        let tmp = tempfile::tempdir().unwrap();
-        let starting = tmp.path().join("shmc-mpv-1-1.sock");
-        std::fs::write(&starting, b"").unwrap();
-
-        remove_stale_sockets(tmp.path(), STALE_SOCKET_MAX_AGE);
-
-        assert!(starting.exists(), "a just-created socket may be an mpv that has not listened yet");
-    }
-
-    #[test]
-    fn answering_socket_kept_at_any_age() {
-        let tmp = tempfile::tempdir().unwrap();
-        let live = tmp.path().join("shmc-mpv-1-1.sock");
-        let _listener = std::os::unix::net::UnixListener::bind(&live).unwrap();
-
-        remove_stale_sockets(tmp.path(), std::time::Duration::ZERO);
-
-        assert!(live.exists(), "a live mpv must survive any sweep");
-    }
-
-    fn age_by(path: &Path, age: std::time::Duration) {
-        let file = std::fs::File::options().write(true).open(path).unwrap();
-        let then = std::time::SystemTime::now().checked_sub(age).unwrap();
-        file.set_modified(then).unwrap();
-    }
-
-    #[test]
     fn ytdl_off_but_user_can_enable() {
         let cfg = MpvConfig {
             path: "mpv".into(),
@@ -523,7 +424,7 @@ mod tests {
             volume: 50.0,
             ..MpvConfig::default()
         };
-        let (args, _) = build_args(&cfg, Path::new("/tmp/shmc.sock"), None, None);
+        let (args, _) = build_args(&cfg, 3, None, None);
         let ours = args.iter().position(|a| a == "--ytdl=no").expect("--ytdl=no");
         let theirs = args.iter().position(|a| a == "--ytdl=yes").expect("user arg");
         assert!(ours < theirs, "mpv takes the last occurrence: {args:?}");
@@ -533,8 +434,7 @@ mod tests {
     fn leveling_script_is_passed_and_the_log_file_stays_last() {
         let cfg = MpvConfig { extra_args: vec!["--ao=null".into()], ..MpvConfig::default() };
         let script = Path::new("/tmp/run/leveling.lua");
-        let (args, _) =
-            build_args(&cfg, Path::new("/tmp/shmc.sock"), Some(Path::new("/tmp/p")), Some(script));
+        let (args, _) = build_args(&cfg, 3, Some(Path::new("/tmp/p")), Some(script));
         assert!(args.contains(&"--load-scripts=no".to_string()));
         assert!(args.contains(&"--script=/tmp/run/leveling.lua".to_string()), "{args:?}");
         assert_eq!(args.last().map(String::as_str), Some("--log-file=/tmp/p"));
@@ -548,7 +448,7 @@ mod tests {
             volume: 50.0,
             ..MpvConfig::default()
         };
-        let (args, _) = build_args(&cfg, Path::new("/tmp/shmc.sock"), None, None);
+        let (args, _) = build_args(&cfg, 3, None, None);
         let user = args.iter().position(|a| a == "--audio-device=null").expect("user arg");
         for flag in ["--no-config", "--load-scripts=no"] {
             let at = args.iter().position(|a| a == flag).unwrap_or_else(|| panic!("{flag}"));
@@ -585,10 +485,9 @@ mod tests {
             volume: 50.0,
             ..MpvConfig::default()
         };
-        let sock = Path::new("/tmp/shmc.sock");
         let fifo = Path::new("/tmp/shmc.pipe");
 
-        let (args, ignored) = build_args(&cfg, sock, Some(fifo), None);
+        let (args, ignored) = build_args(&cfg, 3, Some(fifo), None);
         assert_eq!(ignored.as_deref(), Some("--log-file=/tmp/leak.log"));
         assert!(args.iter().any(|a| a == "--ao=pulse"), "other args survive");
         assert!(
@@ -601,7 +500,7 @@ mod tests {
             "ours must be last: mpv takes the last occurrence"
         );
 
-        let (args, ignored) = build_args(&cfg, sock, None, None);
+        let (args, ignored) = build_args(&cfg, 3, None, None);
         assert!(ignored.is_some());
         assert!(!args.iter().any(|a| a.contains("leak")), "{args:?}");
         assert_eq!(args.last().map(String::as_str), Some("--log-file="));
@@ -612,7 +511,7 @@ mod tests {
             volume: 50.0,
             ..MpvConfig::default()
         };
-        let (args, ignored) = build_args(&cfg, sock, Some(fifo), None);
+        let (args, ignored) = build_args(&cfg, 3, Some(fifo), None);
         assert_eq!(ignored.as_deref(), Some("--log-file"));
         assert!(!args.iter().any(|a| a.contains("leak")), "{args:?}");
         assert!(args.iter().any(|a| a == "--ao=pulse"), "{args:?}");
@@ -620,7 +519,7 @@ mod tests {
         for leak in [vec!["-log-file=/tmp/leak.log"], vec!["-log-file", "/tmp/leak.log"]] {
             let extra_args = leak.iter().chain(&["-ao=pulse"]).map(|a| a.to_string()).collect();
             let cfg = MpvConfig { extra_args, ..MpvConfig::default() };
-            let (args, ignored) = build_args(&cfg, sock, None, None);
+            let (args, ignored) = build_args(&cfg, 3, None, None);
             assert_eq!(ignored.as_deref(), Some(leak[0]));
             assert!(!args.iter().any(|a| a.contains("leak")), "{args:?}");
             assert!(args.iter().any(|a| a == "-ao=pulse"), "{args:?}");
@@ -631,11 +530,10 @@ mod tests {
     fn no_extra_arg_outranks_the_log_option() {
         let extra_args = vec!["--include=/tmp/my.conf".into(), "--".into()];
         let cfg = MpvConfig { extra_args, ..MpvConfig::default() };
-        let sock = Path::new("/tmp/shmc.sock");
         for (fifo, last) in
             [(None, "--log-file="), (Some(Path::new("/tmp/p")), "--log-file=/tmp/p")]
         {
-            let (args, _) = build_args(&cfg, sock, fifo, None);
+            let (args, _) = build_args(&cfg, 3, fifo, None);
             assert_eq!(args.last().map(String::as_str), Some(last));
             assert!(!args.iter().any(|a| a == "--"), "{args:?}");
         }

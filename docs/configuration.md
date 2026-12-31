@@ -142,6 +142,8 @@ With `allow_writes = true`, shmc can rate tracks, save and edit playlists, and s
 
 shmc starts mpv with `--no-config`, so your `mpv.conf` and scripts aren't loaded. Pass options through `mpv.extra_args` instead.
 
+If `mpv.path` is a script, it must leave its open file descriptors to mpv, because shmc talks to mpv through one of them. A shell script that runs `exec mpv "$@"` does.
+
 `--log-file` is ignored in `extra_args` because mpv logs stream URLs containing your Plex token.
 
 `loudness_leveling` evens out loudness with Plex's own analysis, which needs Plex Pass. `track` brings every track to the same level; `album` moves each album as a whole, so its quiet and loud songs keep their difference. The gain never lifts a track's peak past full scale, and tracks Plex hasn't analysed play as they are. It needs mpv 0.38 or newer built with Lua: shmc gives mpv a small script of its own for it, while your mpv scripts stay off. `--replaygain`, which reads tags in the files, still works through `extra_args`.
@@ -224,7 +226,7 @@ cat ~/.cache/shmc/cava/*
 | | macOS | Linux |
 |---|---|---|
 | Config | `~/.config/shmc/` | `~/.config/shmc/` |
-| Cache (album art, mpv socket) | `~/Library/Caches/shmc/` | `~/.cache/shmc/` |
+| Cache (album art) | `~/Library/Caches/shmc/` | `~/.cache/shmc/` |
 | Logs (`shmc.log`, `mpv.log`) | `~/Library/Logs/shmc/` | `~/.local/state/shmc/` |
 | Saved queue (`queue.json`) | `~/Library/Application Support/shmc/` | `~/.local/state/shmc/` |
 
@@ -234,7 +236,7 @@ With `report_playback` or `allow_writes` on, `client-id` beside the config file 
 
 The saved queue holds rating keys and modes, never the token.
 
-Cache, log and saved queue directories use permissions `700`, and files use `600`. If shmc can't create a private directory for mpv's socket, it refuses to start mpv rather than use a shared one.
+Cache, log and saved queue directories use permissions `700`, and files use `600`.
 
 ## Command line
 

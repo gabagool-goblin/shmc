@@ -15,6 +15,7 @@ All notable changes to shmc are documented here. The format follows
 ### Fixed
 
 - When a Recently played or Top rated list refreshes in Discover, the cursor stays on its track, and new plays no longer take up to 5 more minutes to show.
+- mpv quits when shmc is killed outright, by `kill -9` or when memory runs out; it used to keep playing with no player to stop it.
 
 ## 0.5.2 — 2026-12-29
 

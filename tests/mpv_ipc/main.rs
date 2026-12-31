@@ -164,7 +164,7 @@ async fn mpv_gapless_advances_through_queue() {
         ..MpvConfig::default()
     };
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
+    let _ = events.recv().await;
 
     let mk = || "av://lavfi:sine=frequency=440:duration=1".to_string();
     handle.tx.send(MpvCmd::Play(vec![item(mk()), item(mk())])).expect("send play");
@@ -301,7 +301,7 @@ async fn insert_and_move_keep_playing_entry() {
         ..MpvConfig::default()
     };
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
+    let _ = events.recv().await;
 
     let mk = |hz: u32| format!("av://lavfi:sine=frequency={hz}:duration=60");
     handle
@@ -350,7 +350,7 @@ async fn mpv_answers_get_property_requests() {
         ..MpvConfig::default()
     };
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
+    let _ = events.recv().await;
 
     let url = "av://lavfi:sine=frequency=440:duration=60".to_string();
     handle.tx.send(MpvCmd::Play(vec![item(url)])).expect("send play");
@@ -375,23 +375,34 @@ async fn mpv_answers_get_property_requests() {
     handle.shutdown().await;
 }
 
+/// mpv opens `--input-ipc-server` a moment after it starts to answer shmc.
+async fn second_client(sock: &std::path::Path) -> std::os::unix::net::UnixStream {
+    loop {
+        match std::os::unix::net::UnixStream::connect(sock) {
+            Ok(client) => return client,
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+        }
+    }
+}
+
 #[tokio::test]
 async fn media_keys_come_back_as_events() {
     use std::io::Write;
     let _guard = MPV_TEST_LOCK.lock().await;
 
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let sock = dir.path().join("mpv.sock");
     let cfg = MpvConfig {
         path: "mpv".into(),
-        extra_args: vec!["--ao=null".into()],
+        extra_args: vec!["--ao=null".into(), format!("--input-ipc-server={}", sock.display())],
         volume: 50.0,
         ..MpvConfig::default()
     };
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    // The section commands precede this request on shmc's socket.
+    // The key bindings are sent before this request.
     handle.get_property("pause").await.expect("get_property pause");
 
-    let mut other = std::os::unix::net::UnixStream::connect(handle.socket_path())
-        .expect("connect a second client");
+    let mut other = second_client(&sock).await;
     use mpv::MediaKey::*;
     for (name, want) in [
         ("PREV", Prev),
@@ -433,7 +444,7 @@ async fn mpv_replaces_the_playing_queue() {
         ..MpvConfig::default()
     };
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
+    let _ = events.recv().await;
 
     let mk = |hz: u32| format!("av://lavfi:sine=frequency={hz}:duration=60");
     handle.tx.send(MpvCmd::Play(vec![item(mk(300)), item(mk(400))])).expect("send old queue");
@@ -513,7 +524,7 @@ async fn long_queue_start_does_not_deadlock() {
         ..MpvConfig::default()
     };
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
+    let _ = events.recv().await;
 
     const N: usize = 300;
     let urls: Vec<String> =
@@ -596,7 +607,7 @@ async fn cover_attaches_to_the_playing_file() {
         ..MpvConfig::default()
     };
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
+    let _ = events.recv().await;
 
     let url = "av://lavfi:sine=frequency=440:duration=60".to_string();
     handle.tx.send(MpvCmd::Play(vec![item(url)])).expect("send play");
