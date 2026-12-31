@@ -38,14 +38,13 @@ pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
-/// For mpv's socket: mpv uses its own umask, so the 0700 parent keeps others out.
 pub fn private_run_dir() -> std::io::Result<PathBuf> {
     let dir = self::dir().ok_or_else(no_home)?.join("run");
     ensure_private_dir(&dir)?;
     Ok(dir)
 }
 
-/// Open a cache file 0600; the chmod tightens one that already existed.
+/// 0600, for a file that already existed too.
 pub fn open_private(path: &Path, append: bool) -> std::io::Result<File> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true);
@@ -64,7 +63,6 @@ pub fn open_private(path: &Path, append: bool) -> std::io::Result<File> {
     Ok(file)
 }
 
-/// Tighten a cache file to 0600, for writers that create it themselves.
 pub fn set_private(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -149,14 +147,13 @@ pub fn dir_stats(dir: &Path) -> Stats {
     stats
 }
 
-/// Mark `path` most recently used for eviction.
 pub fn touch(path: &Path) {
     if let Ok(file) = std::fs::File::open(path) {
         let _ = file.set_modified(SystemTime::now());
     }
 }
 
-/// Remove all cached art; returns the bytes freed.
+/// Returns the bytes freed.
 pub fn clear_art() -> std::io::Result<u64> {
     clear_dir(&art_dir().ok_or_else(no_home)?)
 }
@@ -273,7 +270,6 @@ mod tests {
         let dest = dir.join("cover.img");
         std::fs::write(&dest, b"old").unwrap();
 
-        // The reader must only ever see a complete payload.
         let payloads: Vec<Vec<u8>> = (0..4u8).map(|i| vec![i; 512 * 1024]).collect();
         let stop = std::sync::atomic::AtomicBool::new(false);
         std::thread::scope(|s| {
@@ -316,7 +312,6 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(mode(&dest), 0o600);
 
-        // A failing rename (the destination is a directory) cleans up too.
         let blocked = dir.join("blocked");
         std::fs::create_dir(&blocked).unwrap();
         assert!(write_private_atomic(&blocked, b"x").is_err());
@@ -369,7 +364,6 @@ mod tests {
         ensure_private_dir(&fresh).unwrap();
         assert_eq!(mode(&fresh), 0o700, "new cache dir must be private");
 
-        // made 0755 by something else
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755)).unwrap();
         ensure_private_dir(&fresh).unwrap();
@@ -381,7 +375,7 @@ mod tests {
     fn run_dir_inside_cache_and_private() {
         let run = private_run_dir().expect("create the run dir");
         assert_eq!(Some(run.clone()), dir().map(|dir| dir.join("run")));
-        assert_eq!(mode(&run), 0o700, "the mpv socket's directory must be private");
+        assert_eq!(mode(&run), 0o700, "the run dir must be private");
     }
 
     #[test]
@@ -403,7 +397,6 @@ mod tests {
         assert_eq!(mode(&path), 0o600, "new cache file must be private");
         drop(fresh);
 
-        // a log left at 0644
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         let mut old = open_private(&path, true).unwrap();

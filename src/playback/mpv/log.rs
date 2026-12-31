@@ -27,7 +27,7 @@ pub(super) fn mpv_log_pipe() -> Option<MpvLogPipe> {
     let log = crate::config::usable_log_dir()?.join("mpv.log");
     crate::cache::open_private(&log, false).ok()?;
 
-    remove_stale_pipes(&dir, STALE_SOCKET_MAX_AGE);
+    remove_stale_pipes(&dir, STALE_PIPE_MAX_AGE);
 
     let fifo = dir.join(format!("mpv-{}-{}.pipe", std::process::id(), nonce()));
     let _ = std::fs::remove_file(&fifo);
@@ -144,9 +144,8 @@ fn nonce() -> u128 {
     (now << 8) | (seq & 0xFF)
 }
 
-/// mpv creates the socket node a moment before `listen()`; a second shmc
-/// sweeping inside that window must not unlink it.
-pub(super) const STALE_SOCKET_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+/// A younger one may belong to a shmc that is still starting.
+const STALE_PIPE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn remove_stale_pipes(dir: &Path, max_age: std::time::Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -165,7 +164,7 @@ fn remove_stale_pipes(dir: &Path, max_age: std::time::Duration) {
     }
 }
 
-pub(super) fn touched_longer_ago_than(
+fn touched_longer_ago_than(
     path: &Path,
     now: std::time::SystemTime,
     max_age: std::time::Duration,
@@ -211,7 +210,7 @@ mod tests {
         }
         age_by(&old, std::time::Duration::from_secs(3600));
         age_by(&other, std::time::Duration::from_secs(3600));
-        remove_stale_pipes(tmp.path(), STALE_SOCKET_MAX_AGE);
+        remove_stale_pipes(tmp.path(), STALE_PIPE_MAX_AGE);
         assert!(!old.exists(), "a stale log FIFO must be cleaned up");
         assert!(fresh.exists(), "a fresh one may belong to a starting mpv");
         assert!(other.exists(), "only our own names are swept");

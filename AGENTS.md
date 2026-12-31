@@ -50,7 +50,7 @@
 - `shmc config --list` and `--check` show the token only as `(set)` or
   `(missing)`. The config screen never writes the redacted value back.
 - The config and its `.bak` are written atomically 0600. The cache dir is 0700
-  and holds only album art, mpv's socket and FIFO, the leveling script and
+  and holds only album art, mpv's log FIFO, the leveling script and
   each cava start's config and log; dirs there are 0700, files 0600.
   The saved queue (state dir, 0700/0600, atomic) holds rating keys and the
   server address, never a stream URL.
@@ -98,6 +98,9 @@
 - The app queue mirrors mpv's playlist. Append with `MpvCmd::Append`, start
   with `playlist-play-index`, stop with `playlist-play-index none`; never
   `stop`, which wipes the playlist.
+- shmc talks to mpv over a socket pair (`--input-ipc-client`), never
+  a socket file or mpv's stdin: mpv quits when shmc's end closes, `kill -9`
+  included, and programs mpv starts share its stdin.
 - The socket is read on its own task: mpv answers every command, and a long
   `loadfile` batch would otherwise deadlock.
 - mpv runs with `--no-config --load-scripts=no --ytdl=no`, and shmc's

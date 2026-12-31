@@ -1,4 +1,4 @@
-//! Starting and quitting mpv, its log and its socket.
+//! Starting and quitting mpv, and its log.
 
 use super::*;
 
@@ -17,9 +17,9 @@ async fn mpv_log_reaches_disk_redacted() {
         ..MpvConfig::default()
     };
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
+    let _ = events.recv().await;
 
-    // Port 9 is closed, so mpv fails to open this and logs the failure.
+    // Nothing listens on port 9, so mpv logs the URL.
     let url = format!("http://127.0.0.1:9/x?X-Plex-Token={token}");
     handle.tx.send(MpvCmd::Play(vec![item(url)])).expect("send play");
 
@@ -82,58 +82,6 @@ async fn failed_mpv_start_leaves_no_log_pipe() {
 }
 
 #[tokio::test]
-async fn mpv_socket_private_and_removed_on_exit() {
-    let _guard = MPV_TEST_LOCK.lock().await;
-
-    let cfg = MpvConfig {
-        path: "mpv".into(),
-        extra_args: vec!["--ao=null".into()],
-        volume: 50.0,
-        ..MpvConfig::default()
-    };
-    let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
-
-    let sock = handle.socket_path().to_path_buf();
-    let run = shmc::cache::private_run_dir().expect("create the run dir");
-    assert_eq!(sock.parent(), Some(run.as_path()), "the IPC socket escaped the run dir");
-    assert!(sock.exists(), "mpv did not create {}", sock.display());
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let dir_mode =
-            std::fs::metadata(&run).expect("run dir metadata").permissions().mode() & 0o777;
-        assert_eq!(dir_mode, 0o700, "the socket directory must be private");
-        let sock_mode =
-            std::fs::metadata(&sock).expect("socket metadata").permissions().mode() & 0o777;
-        assert_eq!(sock_mode, 0o600, "the socket itself must be 0600");
-    }
-
-    handle.shutdown().await;
-    assert!(!sock.exists(), "shutdown must remove the socket at {}", sock.display());
-}
-
-#[tokio::test]
-async fn dropping_the_mpv_handle_removes_its_socket() {
-    let _guard = MPV_TEST_LOCK.lock().await;
-
-    let cfg = MpvConfig {
-        path: "mpv".into(),
-        extra_args: vec!["--ao=null".into()],
-        volume: 50.0,
-        ..MpvConfig::default()
-    };
-    let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
-    let sock = handle.socket_path().to_path_buf();
-    assert!(sock.exists());
-    drop(handle);
-    drop(events);
-    assert!(!sock.exists(), "socket left behind at {}", sock.display());
-}
-
-#[tokio::test]
 async fn get_property_fails_after_mpv_exit() {
     let _guard = MPV_TEST_LOCK.lock().await;
 
@@ -144,7 +92,7 @@ async fn get_property_fails_after_mpv_exit() {
         ..MpvConfig::default()
     };
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
+    let _ = events.recv().await;
     handle.shutdown().await;
     while let Some(ev) = events.recv().await {
         if matches!(ev, MpvEvent::Shutdown) {
@@ -162,6 +110,47 @@ async fn get_property_fails_after_mpv_exit() {
 }
 
 #[tokio::test]
+async fn a_program_mpv_started_takes_no_commands_and_hides_no_exit() {
+    use std::io::Write;
+    let _guard = MPV_TEST_LOCK.lock().await;
+
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let sock = dir.path().join("mpv.sock");
+    let (started, taken) = (dir.path().join("started"), dir.path().join("taken"));
+    let cfg = MpvConfig {
+        path: "mpv".into(),
+        extra_args: vec!["--ao=null".into(), format!("--input-ipc-server={}", sock.display())],
+        ..MpvConfig::default()
+    };
+    let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
+    // It ends when the test removes its files.
+    let script = format!(
+        "touch '{0}'; while [ -e '{0}' ]; do cat; done > '{1}'",
+        started.display(),
+        taken.display()
+    );
+    let run = serde_json::json!({"command": ["run", "/bin/sh", "-c", script]});
+    writeln!(second_client(&sock).await, "{run}").unwrap();
+    while !started.exists() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    let items = (0..5_000).map(|i| item(format!("/nonexistent/{i}"))).collect();
+    handle.tx.send(MpvCmd::Append(items)).unwrap();
+    let count = handle.get_property("playlist-count").await;
+    assert_eq!(std::fs::read_to_string(&taken).unwrap(), "");
+    assert_eq!(count.unwrap(), 5_000);
+
+    let pid = handle.get_property("pid").await.unwrap().as_i64().unwrap();
+    // SAFETY: the pid is this test's own mpv, which has just answered.
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    let reported = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while !matches!(events.recv().await, Some(MpvEvent::Shutdown) | None) {}
+    });
+    reported.await.expect("the exit was not reported");
+}
+
+#[tokio::test]
 async fn exit_during_a_queue_load_is_reported() {
     let _guard = MPV_TEST_LOCK.lock().await;
 
@@ -173,7 +162,7 @@ async fn exit_during_a_queue_load_is_reported() {
     };
     for round in 0..3 {
         let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
-        let _ = events.recv().await; // Ready
+        let _ = events.recv().await;
         let items = (0..20_000).map(|i| item(format!("/nonexistent/{i}"))).collect();
         handle.tx.send(MpvCmd::Append(items)).expect("send append");
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -215,7 +204,7 @@ async fn mpv_ignores_the_users_config_and_scripts() {
     let spawned = mpv::spawn(&cfg).await;
     std::env::remove_var("MPV_HOME");
     let (handle, mut events) = spawned.expect("spawn mpv");
-    let _ = events.recv().await; // Ready
+    let _ = events.recv().await;
 
     let mute = handle.get_property("mute").await.expect("get mute");
     let speed = handle.get_property("speed").await.expect("get speed");
@@ -239,6 +228,6 @@ async fn mpv_starts_with_the_large_block_cache_off() {
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
 
     let cfg = MpvConfig { path: fake.display().to_string(), ..Default::default() };
-    assert!(mpv::spawn(&cfg).await.is_err(), "the stand-in exits without a socket");
+    assert!(mpv::spawn(&cfg).await.is_err(), "the stand-in exits without an answer");
     assert_eq!(std::fs::read_to_string(&seen).unwrap(), "0");
 }
