@@ -1,10 +1,12 @@
-//! Drives a real mpv through the IPC layer, on a generated tone (`av://lavfi`)
-//! and `--ao=null`: no network or audio device.
+//! Drives a real mpv through the IPC layer, on generated files and `--ao=null`: no network or
+//! audio device.
 
 use shmc::config::MpvConfig;
 use shmc::playback::{mpv, LoadItem, MpvCmd, MpvEvent};
 
 mod leveling;
+#[cfg(target_os = "macos")]
+mod now_playing;
 mod process;
 
 static MPV_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -42,8 +44,37 @@ async fn settle(events: &mut tokio::sync::mpsc::UnboundedReceiver<MpvEvent>, pos
     }
 }
 
+fn write_tone(path: &std::path::Path, hz: u32, seconds: u32) -> String {
+    const RATE: u32 = 8000;
+    let samples: Vec<u8> = (0..RATE * seconds)
+        .flat_map(|i| {
+            let phase = std::f32::consts::TAU * (hz * i % RATE) as f32 / RATE as f32;
+            ((phase.sin() * 3000.0) as i16).to_le_bytes()
+        })
+        .collect();
+    let size = samples.len() as u32;
+    let mut wav = [b"RIFF", &(36 + size).to_le_bytes()[..], b"WAVEfmt "].concat();
+    for v in [16, 1 | (1 << 16), RATE, RATE * 2, 2 | (16 << 16)] {
+        wav.extend(v.to_le_bytes());
+    }
+    wav.extend(b"data");
+    wav.extend(size.to_le_bytes());
+    wav.extend(samples);
+    std::fs::write(path, wav).unwrap();
+    path.display().to_string()
+}
+
+fn tone(dir: &tempfile::TempDir, hz: u32, seconds: u32) -> String {
+    write_tone(&dir.path().join(format!("{hz}-{seconds}.wav")), hz, seconds)
+}
+
 fn item(url: String) -> LoadItem {
-    LoadItem { url, title: "Test track".into() }
+    LoadItem {
+        url,
+        title: "Test track".into(),
+        artist: "Plex; Artist, é".into(),
+        album: "Plex Album".into(),
+    }
 }
 
 async fn wait_for_property(
@@ -102,7 +133,8 @@ async fn mpv_plays_queue_and_reports_state() {
         other => panic!("expected Ready, got {other:?}"),
     }
 
-    let url = "av://lavfi:sine=frequency=440:duration=1".to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let url = tone(&dir, 440, 1);
     handle.tx.send(MpvCmd::Play(vec![item(url)])).expect("send play");
 
     let mut started = false;
@@ -166,7 +198,8 @@ async fn mpv_gapless_advances_through_queue() {
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
     let _ = events.recv().await;
 
-    let mk = || "av://lavfi:sine=frequency=440:duration=1".to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let mk = || tone(&dir, 440, 1);
     handle.tx.send(MpvCmd::Play(vec![item(mk()), item(mk())])).expect("send play");
 
     let mut positions = std::collections::HashSet::new();
@@ -213,7 +246,8 @@ async fn mpv_stop_keeps_the_queue_playable() {
         other => panic!("expected Ready, got {other:?}"),
     }
 
-    let url = "av://lavfi:sine=frequency=440:duration=60".to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let url = tone(&dir, 440, 60);
     handle.tx.send(MpvCmd::Play(vec![item(url.clone()), item(url)])).expect("send play");
 
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -303,7 +337,8 @@ async fn insert_and_move_keep_playing_entry() {
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
     let _ = events.recv().await;
 
-    let mk = |hz: u32| format!("av://lavfi:sine=frequency={hz}:duration=60");
+    let dir = tempfile::tempdir().unwrap();
+    let mk = |hz: u32| tone(&dir, hz, 60);
     handle
         .tx
         .send(MpvCmd::Play(vec![item(mk(300)), item(mk(400)), item(mk(500))]))
@@ -352,7 +387,8 @@ async fn mpv_answers_get_property_requests() {
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
     let _ = events.recv().await;
 
-    let url = "av://lavfi:sine=frequency=440:duration=60".to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let url = tone(&dir, 440, 60);
     handle.tx.send(MpvCmd::Play(vec![item(url)])).expect("send play");
 
     let mut seen = Seen::default();
@@ -446,7 +482,8 @@ async fn mpv_replaces_the_playing_queue() {
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
     let _ = events.recv().await;
 
-    let mk = |hz: u32| format!("av://lavfi:sine=frequency={hz}:duration=60");
+    let dir = tempfile::tempdir().unwrap();
+    let mk = |hz: u32| tone(&dir, hz, 60);
     handle.tx.send(MpvCmd::Play(vec![item(mk(300)), item(mk(400))])).expect("send old queue");
 
     let mut count = -1i64;
@@ -526,9 +563,9 @@ async fn long_queue_start_does_not_deadlock() {
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
     let _ = events.recv().await;
 
+    let dir = tempfile::tempdir().unwrap();
     const N: usize = 300;
-    let urls: Vec<String> =
-        (0..N).map(|i| format!("av://lavfi:sine=frequency={}:duration=1", 200 + i)).collect();
+    let urls: Vec<String> = (0..N).map(|i| tone(&dir, 200 + i as u32, 1)).collect();
     handle.tx.send(MpvCmd::Play(urls.into_iter().map(item).collect())).expect("send play");
 
     let mut last_pos = -1i64;
@@ -577,8 +614,12 @@ async fn media_title_is_the_queue_entry_title() {
     }
 
     let title = "Queue title, with a comma";
-    let url = "av://lavfi:sine=frequency=440:duration=60".to_string();
-    handle.tx.send(MpvCmd::Play(vec![LoadItem { url, title: title.into() }])).expect("send play");
+    let dir = tempfile::tempdir().unwrap();
+    let url = tone(&dir, 440, 60);
+    handle
+        .tx
+        .send(MpvCmd::Play(vec![LoadItem { title: title.into(), ..item(url) }]))
+        .expect("send play");
 
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut last = String::new();
@@ -609,7 +650,8 @@ async fn cover_attaches_to_the_playing_file() {
     let (handle, mut events) = mpv::spawn(&cfg).await.expect("spawn mpv");
     let _ = events.recv().await;
 
-    let url = "av://lavfi:sine=frequency=440:duration=60".to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let url = tone(&dir, 440, 60);
     handle.tx.send(MpvCmd::Play(vec![item(url)])).expect("send play");
     let mut seen = Seen::default();
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(30);

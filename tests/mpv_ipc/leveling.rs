@@ -3,24 +3,7 @@ use super::*;
 fn part_file(dir: &std::path::Path, part: &str) -> String {
     let dir = dir.join("library/parts").join(part).join("1");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("file.wav");
-    let rate = 8000u32;
-    let samples: Vec<i16> = (0..rate).map(|i| ((i as f32 * 0.3).sin() * 3000.0) as i16).collect();
-    let data_len = (samples.len() * 2) as u32;
-    let mut wav = Vec::new();
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    for v in [16u32, 1 | (1 << 16), rate, rate * 2, 2 | (16 << 16)] {
-        wav.extend_from_slice(&v.to_le_bytes());
-    }
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    for s in samples {
-        wav.extend_from_slice(&s.to_le_bytes());
-    }
-    std::fs::write(&path, wav).unwrap();
-    path.display().to_string()
+    write_tone(&dir.join("file.wav"), 380, 1)
 }
 
 async fn spawn_leveling() -> (mpv::MpvHandle, tokio::sync::mpsc::UnboundedReceiver<MpvEvent>) {

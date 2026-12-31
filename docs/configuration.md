@@ -156,7 +156,7 @@ A lower `album_art.max_size_px` makes large covers draw faster. With Kitty graph
 
 Set `backend = "none"` or `art_pct = 0` to hide album art and give the Queue more space. Set `cava.enabled = false` or `visualizer_pct = 0` to hide the visualizer.
 
-The cover also appears in the desktop's media controls: Now Playing in Control Center on macOS, MPRIS on Linux. This needs album art to be on and `album_art.cache_mb` above 0.
+The desktop's media controls (Now Playing in Control Center on macOS, MPRIS on Linux) show the title, artist, album and cover from Plex. On macOS, `--demuxer` or `--access-references` in `mpv.extra_args` brings back the artist and album from the file's tags. The cover needs album art to be on and `album_art.cache_mb` above 0.
 
 The visualizer's bar width and gap are minimums. Narrow panes show fewer bars rather than shrinking them.
 

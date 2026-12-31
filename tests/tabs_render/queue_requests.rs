@@ -2,7 +2,6 @@ use super::*;
 use shmc::playback::MpvCmd;
 use shmc::ui::app::BrowserCol;
 
-/// With the same song twice in a playlist, the request names the entry under the cursor.
 #[tokio::test]
 async fn enter_on_repeated_song_names_entry() {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -138,9 +137,6 @@ async fn local_append_lands_after_slower_remote_append() {
     assert_eq!(queue_keys(&app), ["t20", "t21", "t2"]);
 }
 
-// a big playlist streams in after its first page
-
-/// Enter on the first playlist as a streaming replace: its seq and the worker's cancel flag.
 fn start_load(
     app: &mut App,
     plex: &mut tokio::sync::mpsc::UnboundedReceiver<PlexCmd>,
@@ -159,7 +155,6 @@ fn start_load(
     (seq, cancel)
 }
 
-/// The first page landing: 200 tracks of a 5,000-track playlist.
 fn land_head(app: &mut App, seq: u64) {
     app.handle_msg(reply(
         seq,
@@ -172,7 +167,6 @@ fn land_head(app: &mut App, seq: u64) {
     ));
 }
 
-/// Whether the playlist request the UI sent streams (`None`: it sent none).
 fn resolve_streams(plex: &mut tokio::sync::mpsc::UnboundedReceiver<PlexCmd>) -> Option<bool> {
     let mut out = None;
     while let Ok(cmd) = plex.try_recv() {
@@ -187,25 +181,18 @@ fn page(load_id: u64, range: std::ops::Range<usize>, last: bool) -> Msg {
     Msg::PlaylistPage { load_id, tracks: range.map(track).collect(), last }
 }
 
-/// What mpv's playlist holds, in order, as the stream URLs the app queued.
+/// On macOS each entry is an EDL that ends in the stream URL.
 pub(super) async fn mpv_matches_queue(app: &App) -> bool {
     let list = app.mpv.get_property("playlist").await.expect("mpv playlist");
-    let in_mpv: Vec<String> = list
-        .as_array()
-        .expect("a playlist array")
-        .iter()
-        .map(|e| e["filename"].as_str().unwrap_or_default().to_string())
-        .collect();
-    let queued: Vec<String> = app
-        .queue
-        .items
-        .iter()
-        .map(|t| t.stream_url("http://127.0.0.1:1", "TOK").unwrap())
-        .collect();
-    in_mpv == queued
+    let in_mpv = list.as_array().expect("a playlist array");
+    let queued = &app.queue.items;
+    in_mpv.len() == queued.len()
+        && in_mpv.iter().zip(queued).all(|(entry, t)| {
+            let url = t.stream_url("http://127.0.0.1:1", "TOK").unwrap();
+            entry["filename"].as_str().is_some_and(|name| name.ends_with(&url))
+        })
 }
 
-/// mpv's reader stops when nobody receives its events, so the test app holds them.
 #[tokio::test]
 async fn mpv_answers_after_sending_an_event() {
     let app = new_app().await;
@@ -275,7 +262,6 @@ async fn loading_playlist_refuses_add_shuffle_move() {
     land_head(&mut app, seq);
     app.handle_msg(page(seq, 200..230, false));
 
-    // `d` is allowed, its undo is not
     app.tab = Tab::Queue;
     app.handle_msg(key('d'));
     let before = queue_keys(&app);
@@ -303,7 +289,6 @@ async fn loading_playlist_refuses_add_shuffle_move() {
     assert_eq!(resolve_seqs(&mut plex).len(), 1);
 }
 
-/// A playlist that fits in the first page must not stay marked as loading.
 #[tokio::test]
 async fn small_playlist_leaves_nothing_loading() {
     let (mut app, mut plex) = new_app_with_plex().await;

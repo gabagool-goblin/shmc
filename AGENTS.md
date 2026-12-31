@@ -108,6 +108,10 @@
   dropped), so nothing writes the token-bearing URL unredacted. The only
   script is shmc's own leveling one (`--script`, written 0600 to the private
   run dir); it reads the URL for the part id and never logs it.
+- On macOS each track is loaded as an EDL that carries Plex's artist and album
+  for Now Playing. Its `!no_clip` and `!no_chapters` are required: without them
+  mpv cuts off a track that is longer than its first estimate, and publishes the
+  token-bearing URL to Now Playing as a chapter title.
 - `loop-playlist`/`loop-file`: `set_property` with `"inf"`/`"no"`, never
   `cycle`.
 - Consume removes only the finished entry; never send `playlist-play-index`

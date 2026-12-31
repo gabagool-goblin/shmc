@@ -6,13 +6,11 @@ use crate::ui::queue_seq::QueueOutcome;
 use crate::ui::scroll::ScrollId;
 use std::time::{Duration, Instant};
 
-/// The `playlist-pos` to expect after a consume or reorder; stale reports before it are ignored.
 pub(super) struct PosGuard {
     pub(super) expected: usize,
     pub(super) ignores: u32,
     /// Consume leaves at most two stale events; a reorder is bounded only by `until`.
     pub(super) max_ignores: Option<u32>,
-    /// No guard may outlive its burst or it would swallow unrelated events.
     pub(super) until: Instant,
 }
 
@@ -38,7 +36,6 @@ impl App {
             QueueOutcome::Tracks { tracks, confirm, action } => match action {
                 QueueAction::Append => self.add_tracks(tracks, confirm),
                 QueueAction::Replace => {
-                    // a playlist that fits in one page gets plain `Tracks`
                     self.playlist_load = None;
                     self.replace_queue_and_play(tracks, confirm);
                 }
@@ -124,10 +121,14 @@ impl App {
     }
 
     pub(super) fn load_item(&self, t: &Track) -> Option<LoadItem> {
-        Some(LoadItem { url: t.stream_url(&self.server, &self.token)?, title: t.title.clone() })
+        Some(LoadItem {
+            url: t.stream_url(&self.server, &self.token)?,
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            album: t.album.clone(),
+        })
     }
 
-    /// New tracks join the pre-shuffle order, so turning shuffle off keeps them.
     fn extend_shuffle_snapshot(&mut self, tracks: &[Track]) {
         if !self.random {
             return;
@@ -429,7 +430,6 @@ impl App {
         self.remove_indices(&indices);
     }
 
-    /// Leaves visual mode unless the add is refused.
     pub(super) fn queue_visual_range(&mut self, action: QueueAction) {
         if action != QueueAction::Replace && self.refuse_while_loading() {
             return;
@@ -570,7 +570,6 @@ impl App {
             }
             start = end;
         }
-        // Insert appends and then moves each track into place
         if let (Some(old), Some(new)) = (old_current, self.current) {
             if new - old >= 2 {
                 self.expect_pos = Some(PosGuard::reorder(new));
@@ -614,12 +613,10 @@ impl App {
         let next = if idx < self.queue.items.len() {
             Some(idx)
         } else if self.loop_playlist && !self.queue.items.is_empty() {
-            // repeat: mpv wraps to the first remaining entry
             Some(0)
         } else {
             None
         };
-        // mpv may report the pre-removal position of the next track
         self.expect_pos = next.map(PosGuard::consume);
         match next {
             Some(i) => {

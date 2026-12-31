@@ -9,6 +9,8 @@ use std::path::PathBuf;
 pub struct LoadItem {
     pub url: String,
     pub title: String,
+    pub artist: String,
+    pub album: String,
 }
 
 #[derive(Debug, Clone)]
@@ -110,34 +112,53 @@ pub(super) fn command_name(line: &str) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
+/// mpv publishes the file's tags to macOS's Now Playing; an EDL's own tags replace them.
+/// Without `no_clip`, a track ends at the length mpv first estimates; without `no_chapters`,
+/// Now Playing gets the URL, token included, as a chapter title.
+fn tagged(item: &LoadItem) -> String {
+    let quoted = |s: &str| format!("%{}%{s}", s.len());
+    let tags: String = [("artist", &item.artist), ("album", &item.album)]
+        .iter()
+        .filter(|(_, value)| !value.trim().is_empty())
+        .map(|(name, value)| format!(",{name}={}", quoted(value)))
+        .collect();
+    if tags.is_empty() {
+        return item.url.clone();
+    }
+    format!("edl://!no_clip;!no_chapters;!global_tags{tags};{}", quoted(&item.url))
+}
+
 /// Named arguments: mpv 0.38 put `index` before `options`.
-fn loadfile_line(item: &LoadItem, flags: &str) -> String {
+fn loadfile_line(item: &LoadItem, flags: &str, tags: bool) -> String {
     let title = item.title.trim();
     let title = if title.is_empty() { "Untitled" } else { title };
     json!({"command": {
         "name": "loadfile",
-        "url": item.url,
+        "url": if tags { tagged(item) } else { item.url.clone() },
         "flags": flags,
         "options": {"force-media-title": title},
     }})
     .to_string()
 }
 
-pub(super) fn cmd_to_lines(cmd: MpvCmd) -> Vec<String> {
+/// `tags` sends EDLs that carry the artist and album.
+pub(super) fn cmd_to_lines(cmd: MpvCmd, tags: bool) -> Vec<String> {
     let v: Value = match cmd {
         MpvCmd::Play(items) => {
             return items
                 .iter()
                 .enumerate()
-                .map(|(i, item)| loadfile_line(item, if i == 0 { "replace" } else { "append" }))
+                .map(|(i, item)| {
+                    loadfile_line(item, if i == 0 { "replace" } else { "append" }, tags)
+                })
                 .collect();
         }
         MpvCmd::Append(items) => {
-            return items.iter().map(|item| loadfile_line(item, "append")).collect();
+            return items.iter().map(|item| loadfile_line(item, "append", tags)).collect();
         }
         MpvCmd::Insert { index, append_at, items } => {
             let mut lines: Vec<String> =
-                items.iter().map(|item| loadfile_line(item, "append")).collect();
+                items.iter().map(|item| loadfile_line(item, "append", tags)).collect();
             for (i, _) in items.iter().enumerate() {
                 let from = append_at + i;
                 let to = index + i;
@@ -225,6 +246,10 @@ pub(super) fn parse_event(line: &str) -> Option<MpvEvent> {
 mod tests {
     use super::*;
 
+    fn cmd_to_lines(cmd: MpvCmd) -> Vec<String> {
+        super::cmd_to_lines(cmd, true)
+    }
+
     #[test]
     fn set_pause_sets_property_not_cycle() {
         let paused = cmd_to_lines(MpvCmd::SetPause { paused: true });
@@ -248,7 +273,12 @@ mod tests {
     }
 
     fn item(url: &str, title: &str) -> LoadItem {
-        LoadItem { url: url.into(), title: title.into() }
+        LoadItem {
+            url: url.into(),
+            title: title.into(),
+            artist: String::new(),
+            album: String::new(),
+        }
     }
 
     fn loadfile_args(line: &str) -> Value {
