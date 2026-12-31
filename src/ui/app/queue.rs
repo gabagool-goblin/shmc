@@ -151,7 +151,7 @@ impl App {
         self.removed.clear();
         let _ = self.mpv.tx.send(MpvCmd::Append(items));
         self.refilter(ListRef::Queue);
-        if self.queue.state.selected().is_none() {
+        if self.queue.state.selected().is_none() && self.vis_len(ListRef::Queue) > 0 {
             self.queue.state.select(Some(0));
         }
         n
@@ -239,14 +239,22 @@ impl App {
         self.position = 0.0;
         self.failed_at = None;
         self.err_streak = 0;
-        self.queue.filter.clear();
-        self.refilter(ListRef::Queue);
-        self.queue.state.select(Some(0));
+        self.reset_queue_view();
         self.fetch_art_for_current();
         self.fetch_audio_for_current();
         self.transient(confirm.playing(n));
         self.follow_queue();
         true
+    }
+
+    /// A filter line still being typed stays open, or its next letters would run as keys.
+    pub(super) fn reset_queue_view(&mut self) {
+        if !self.queue.filter.typing {
+            self.queue.filter.clear();
+        }
+        self.refilter(ListRef::Queue);
+        let first = (self.vis_len(ListRef::Queue) > 0).then_some(0);
+        self.queue.state.select(first);
     }
 
     pub fn play_next_tracks(&mut self, tracks: Vec<Track>, confirm: Confirm) {

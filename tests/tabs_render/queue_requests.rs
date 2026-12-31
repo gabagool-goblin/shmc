@@ -223,6 +223,32 @@ async fn streamed_playlist_plays_at_once_and_grows() {
 }
 
 #[tokio::test]
+async fn a_playlist_that_lands_keeps_the_filter_being_typed() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    let (seq, _) = start_load(&mut app, &mut plex);
+    app.tab = Tab::Queue;
+    keys(&mut app, "/1");
+    land_head(&mut app, seq);
+    keys(&mut app, "9d");
+    assert_eq!(app.queue.items.len(), 200, "a typed letter must not remove a track");
+    assert!(app.queue.filter.typing);
+    assert_eq!(app.queue.filter.text, "19d");
+    app.handle_msg(key_code(KeyCode::Backspace));
+    assert_eq!(app.queue.filter.indices[..2], [19, 119]);
+}
+
+#[tokio::test]
+async fn pages_that_match_no_filter_select_nothing() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    let (seq, _) = start_load(&mut app, &mut plex);
+    app.tab = Tab::Queue;
+    keys(&mut app, "/zzz");
+    land_head(&mut app, seq);
+    app.handle_msg(page(seq, 200..230, true));
+    assert_eq!(app.queue.state.selected(), None);
+}
+
+#[tokio::test]
 async fn a_playlist_load_leaves_an_error_on_screen() {
     let (mut app, mut plex) = new_app_with_plex().await;
     let (seq, _) = start_load(&mut app, &mut plex);

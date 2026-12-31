@@ -19,6 +19,7 @@ All notable changes to shmc are documented here. The format follows
 - The message that the queue has stopped following the playing track stays for its 2 seconds while you keep moving the cursor; the second key press used to clear it.
 - The Queue keeps following when you move the cursor with nothing playing, or press `J` or `K` while they are disabled. Filtering now says that following has stopped.
 - A long playlist that is still loading no longer replaces or clears an error on the screen.
+- Typing in the Queue's `/` filter goes on when a playlist or album arrives; the filter used to close, and the next letters ran as keys, so `d` removed a track.
 - mpv quits when shmc is killed outright, by `kill -9` or when memory runs out; it used to keep playing with no player to stop it.
 - mpv's own log can no longer reach the cache folder with the Plex token in it when shmc cannot read the log pipe.
 
