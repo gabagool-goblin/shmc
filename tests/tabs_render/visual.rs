@@ -129,7 +129,6 @@ async fn visual_mode_shows_label_and_count() {
     }
 }
 
-/// Browser tracks t0..t9 titled "Starfall! n", the cursor on row 0.
 fn on_browser_tracks(app: &mut App, n: usize) {
     app.tab = Tab::Browser;
     app.browser.focus = BrowserCol::Tracks;
@@ -245,7 +244,6 @@ async fn browser_visual_mode_shows_range_and_label() {
     }
 }
 
-/// Six tracks t0..t5 as the Search tab's album view, the cursor on row 1.
 fn on_search_detail(app: &mut App) {
     app.tab = Tab::Search;
     app.search.focused = false;
@@ -329,4 +327,92 @@ async fn g_letter_in_queue_visual_jumps_not_removes() {
     assert_eq!(app.queue.state.selected(), Some(4));
     keys(&mut app, "d");
     assert_eq!(queue_keys(&app), ["t5"]);
+}
+
+fn playing_queue(app: &mut App, current: usize, cursor: usize) {
+    app.tab = Tab::Queue;
+    app.queue.items = (0..6).map(track).collect();
+    app.current = Some(current);
+    app.queue.state.select(Some(cursor));
+    app.stopped = false;
+}
+
+#[tokio::test]
+async fn a_track_change_does_not_grow_the_selection() {
+    let mut app = new_app().await;
+    playing_queue(&mut app, 1, 1);
+    keys(&mut app, "v");
+    app.handle_msg(playlist_pos(2));
+    keys(&mut app, "d");
+    assert_eq!(queue_keys(&app), ["t0", "t2", "t3", "t4", "t5"]);
+}
+
+#[tokio::test]
+async fn follow_catches_up_when_the_selection_ends() {
+    for (leave, cursor) in [(key_code(KeyCode::Esc), 3), (key('v'), 3), (key('d'), 2)] {
+        let mut app = new_app().await;
+        playing_queue(&mut app, 1, 1);
+        keys(&mut app, "v");
+        app.handle_msg(playlist_pos(3));
+        app.handle_msg(leave);
+        assert_eq!(app.queue.state.selected(), Some(cursor));
+        assert_eq!(app.current, Some(cursor));
+    }
+}
+
+#[tokio::test]
+async fn a_selection_without_a_track_change_leaves_the_cursor() {
+    let mut app = new_app().await;
+    playing_queue(&mut app, 1, 1);
+    keys(&mut app, "du");
+    assert_eq!(app.queue.state.selected(), Some(1));
+    app.handle_msg(key('v'));
+    app.handle_msg(key_code(KeyCode::Esc));
+    assert_eq!(app.queue.state.selected(), Some(1));
+}
+
+#[tokio::test]
+async fn jumping_to_the_playing_track_ends_a_queue_selection() {
+    let mut app = new_app().await;
+    playing_queue(&mut app, 0, 4);
+    keys(&mut app, "vo");
+    assert!(app.visual.is_none());
+    assert_eq!(app.queue.state.selected(), Some(0));
+}
+
+#[tokio::test]
+async fn a_track_shmc_starts_does_not_grow_the_selection() {
+    let mut app = new_app().await;
+    playing_queue(&mut app, 0, 4);
+    keys(&mut app, "vj");
+    app.play_queue_index(2);
+    keys(&mut app, "d");
+    assert_eq!(queue_keys(&app), ["t0", "t1", "t2", "t3"]);
+}
+
+#[tokio::test]
+async fn consuming_a_selected_track_leaves_the_rest_selected() {
+    let cases = [
+        (0, "vjj", 2, vec!["t3", "t4", "t5"]),
+        (2, "vkk", 2, vec!["t3", "t4", "t5"]),
+        (1, "vjj", 1, vec!["t0", "t4", "t5"]),
+        (1, "vjj", 2, vec!["t0", "t4", "t5"]),
+        (3, "vj", 0, vec!["t1", "t2", "t5"]),
+    ];
+    for (cursor, select, playing, left) in cases {
+        let mut app = new_app().await;
+        playing_queue(&mut app, playing, cursor);
+        app.consume = true;
+        keys(&mut app, select);
+        app.handle_msg(end_file_eof());
+        keys(&mut app, "d");
+        assert_eq!(queue_keys(&app), left, "{select} from {cursor}, playing {playing}");
+    }
+
+    let mut app = new_app().await;
+    playing_queue(&mut app, 1, 1);
+    app.consume = true;
+    keys(&mut app, "v");
+    app.handle_msg(end_file_eof());
+    assert!(app.visual.is_none(), "nothing is left to select");
 }

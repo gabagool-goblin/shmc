@@ -65,7 +65,7 @@ Filters match visible columns, ignoring case. While filtering, `Up` and `Down` m
 | `D` | Clear queue (confirmation required) |
 | `b` | Open track in Browser |
 
-The playing track stays pinned to the top of the Queue. Moving the cursor or filtering temporarily disables this. Press `o` to restore it.
+The playing track stays pinned to the top of the Queue. Moving the cursor or filtering temporarily disables this. Press `o` to restore it. While you select with `v`, the cursor stays where it is.
 
 Set `ui.auto_follow = false` to disable pinning. In that case, `o` jumps to the playing track once.
 
