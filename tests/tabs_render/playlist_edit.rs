@@ -115,6 +115,26 @@ async fn add_begun_before_the_tracks_loaded_says_why_nothing_happened() {
 }
 
 #[tokio::test]
+async fn a_refused_add_keeps_the_selection() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    app.playlists.list.items.push(Playlist { smart: true, ..listed_playlist("s", "Smart", 4) });
+    queue_with_cursor(&mut app, 3, 0);
+    keys(&mut app, "vj");
+    run_cmd(&mut app, "add Smart");
+    assert!(app.visual.is_some());
+    run_cmd(&mut app, "add Night Drive");
+    assert!(app.visual.is_none());
+    let sent = edits(&mut plex);
+    assert!(matches!(&sent[..], [PlaylistEdit::Add { keys, .. }] if keys[..] == ["t0", "t1"]));
+
+    keys(&mut app, "v");
+    run_cmd(&mut app, "add Night Drive");
+    assert!(app.status.contains("still running"), "{}", app.status);
+    assert!(app.visual.is_some());
+}
+
+#[tokio::test]
 async fn add_by_unknown_name_creates_it_after_y() {
     let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);

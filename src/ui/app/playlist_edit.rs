@@ -178,15 +178,15 @@ impl App {
             }
             return;
         }
-        self.visual = None;
         if self.edit_busy() {
             return;
         }
         if name.is_empty() {
             self.open_picker(keys, None, None);
-        } else {
-            self.add_by_name(name, keys);
+        } else if !self.add_by_name(name, keys) {
+            return;
         }
+        self.visual = None;
     }
 
     pub(super) fn highlighted_collection(&self) -> Option<Collection> {
@@ -310,14 +310,15 @@ impl App {
         }
     }
 
-    fn add_by_name(&mut self, name: &str, keys: Vec<String>) {
+    fn add_by_name(&mut self, name: &str, keys: Vec<String>) -> bool {
         match self.lookup_playlist(name) {
             Lookup::Found { id, name } => self.send_add(id, name, keys),
             Lookup::Missing => {
                 self.ask(Ask::Create { name: name.to_string(), keys }, create_question(name));
             }
-            Lookup::Refused => {}
+            Lookup::Refused => return false,
         }
+        true
     }
 
     pub(super) fn ask(&mut self, ask: Ask, question: String) {
