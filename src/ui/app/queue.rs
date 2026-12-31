@@ -324,7 +324,9 @@ impl App {
         self.stopped = false;
         self.failed_at = None;
         self.err_streak = 0;
-        self.select_queue_row(idx);
+        if !self.selecting_in_queue() {
+            self.select_queue_row(idx);
+        }
         self.fetch_art_for_current();
         self.fetch_audio_for_current();
         self.follow_queue();
@@ -414,6 +416,10 @@ impl App {
         }
         hint.push_str(" · Esc cancel");
         self.transient(hint);
+    }
+
+    pub(super) fn selecting_in_queue(&self) -> bool {
+        self.visual.is_some_and(|v| v.list == ListRef::Queue)
     }
 
     pub(super) fn drop_visual(&mut self, l: ListRef) {
@@ -605,13 +611,9 @@ impl App {
             return;
         }
         self.removed.clear();
-        self.visual = self.visual.and_then(|v| {
-            if v.list != ListRef::Queue {
-                return Some(v);
-            }
-            let a = if idx < v.anchor { v.anchor - 1 } else { v.anchor };
-            (self.queue.items.len() > 1)
-                .then(|| Visual { anchor: a.min(self.queue.items.len() - 2), ..v })
+        let selection = self.visual.filter(|v| v.list == ListRef::Queue).and_then(|v| {
+            let rows = (self.queue.filter.cursor_of(v.anchor)?, self.queue.state.selected()?);
+            Some((rows, self.queue.filter.cursor_of(idx)))
         });
         let sel_real = self.real_at(ListRef::Queue);
         self.queue.items.remove(idx);
@@ -623,6 +625,12 @@ impl App {
             let moved = if r > idx { r - 1 } else { r };
             if let Some(c) = self.queue.filter.cursor_of(moved) {
                 self.queue.state.select(Some(c));
+            }
+        }
+        if self.selecting_in_queue() {
+            self.visual = None;
+            if let Some((rows, finished)) = selection {
+                self.reselect_without(rows, finished);
             }
         }
 
@@ -660,6 +668,21 @@ impl App {
             let sel = self.queue.state.selected().unwrap_or(0).min(vis - 1);
             self.queue.state.select(Some(sel));
         }
+    }
+
+    /// Selects what is left of the visible rows `anchor` to `cursor` after row `gone` went.
+    fn reselect_without(&mut self, (anchor, cursor): (usize, usize), gone: Option<usize>) {
+        if gone == Some(anchor) && anchor == cursor {
+            return;
+        }
+        let lower = anchor.max(cursor);
+        let moved = |row: usize| match gone {
+            Some(g) if row > g || (row == g && row == lower) => row - 1,
+            _ => row,
+        };
+        let anchor = self.queue.filter.real(moved(anchor), self.queue.items.len());
+        self.visual = Some(Visual { list: ListRef::Queue, anchor });
+        self.queue.state.select(Some(moved(cursor)));
     }
 
     pub(super) fn is_clear_key(&self, id: &str) -> bool {

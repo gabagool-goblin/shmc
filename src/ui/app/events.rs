@@ -27,6 +27,7 @@ impl App {
             Msg::Key(ev) => {
                 self.retry_page();
                 self.handle_key(ev);
+                self.follow_after_selection();
                 self.release_lists();
             }
             Msg::Paste(text) => self.handle_paste(text),

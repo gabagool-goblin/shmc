@@ -8,11 +8,13 @@ use std::time::Instant;
 pub(super) struct QueueFollow {
     pub(super) on: bool,
     notice: Option<PausedNotice>,
+    /// A selection held back a track change.
+    missed: bool,
 }
 
 impl QueueFollow {
     pub(super) fn new(on: bool) -> Self {
-        Self { on, notice: None }
+        Self { on, notice: None, missed: false }
     }
 }
 
@@ -23,7 +25,8 @@ struct PausedNotice {
 }
 
 impl App {
-    /// Not while filtered: the playing row may be hidden.
+    /// Not while filtered, when the playing row may be hidden, nor while selecting, when the
+    /// cursor is one end of the selection.
     pub(super) fn follow_queue(&mut self) {
         if !self.ui.auto_follow
             || !self.queue_follow.on
@@ -33,12 +36,22 @@ impl App {
         {
             return;
         }
+        if self.selecting_in_queue() {
+            self.queue_follow.missed = true;
+            return;
+        }
         let Some(cur) = self.current else { return };
         if cur >= self.queue.items.len() {
             return;
         }
         self.queue.state.select(Some(cur));
         self.scroll.pin_top(ScrollId::Queue);
+    }
+
+    pub(super) fn follow_after_selection(&mut self) {
+        if !self.selecting_in_queue() && std::mem::take(&mut self.queue_follow.missed) {
+            self.follow_queue();
+        }
     }
 
     /// True when this call paused it. With nothing playing there is nothing to follow.

@@ -540,6 +540,7 @@ impl App {
         let center = self.ui.center_cursor;
         let in_queue = self.active_list() == ListRef::Queue;
         if in_queue {
+            self.drop_visual(ListRef::Queue);
             self.queue_follow.on = self.ui.auto_follow;
         }
         match self.active_list() {
