@@ -54,14 +54,14 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::PlexHandle;
     use super::*;
     use crate::config::{KeyTable, MpvConfig, UiConfig};
 
-    const NOTICE: &str = "shmc 9.9.9 is available";
+    pub(in crate::ui::app) const NOTICE: &str = "shmc 9.9.9 is available";
 
-    async fn app() -> App {
+    pub(in crate::ui::app) async fn app() -> App {
         let cfg = MpvConfig {
             path: "mpv".into(),
             extra_args: vec!["--ao=null".into()],
@@ -85,7 +85,7 @@ mod tests {
         )
     }
 
-    fn expire(app: &mut App) {
+    pub(in crate::ui::app) fn expire(app: &mut App) {
         app.clear_status(app.status_epoch);
     }
 

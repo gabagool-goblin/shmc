@@ -98,7 +98,7 @@ impl App {
             }
         }
         if self.ui.auto_follow != auto_follow {
-            self.queue_follow = self.ui.auto_follow;
+            self.queue_follow.on = self.ui.auto_follow;
         }
         if self.ui.release_types != grouped || self.ui.album_sort != album_sort {
             if self.ui.release_types && self.browser.release_types.is_none() {

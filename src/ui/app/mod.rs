@@ -281,7 +281,6 @@ pub struct ArtState {
     pub img: Option<Arc<DynamicImage>>,
     pub protocol: Option<ratatui_image::protocol::Protocol>,
     pub shown_rect: Option<ratatui::layout::Rect>,
-    /// The rect `protocol` was encoded for.
     pub prepared_rect: Option<ratatui::layout::Rect>,
     /// The cover stays out until then.
     pub hold_until: Option<Instant>,
@@ -415,7 +414,7 @@ pub struct App {
     pub ratings: HashMap<String, Option<u8>>,
     rating_writes: rating::RatingWrites,
     pub allow_writes: bool,
-    /// Where playback reports go; None when `plex.report_playback` is off.
+    /// None when `plex.report_playback` is off.
     pub reporter: Option<UnboundedSender<crate::plex::report::Report>>,
     pub mpris: mpris::Mpris,
     report: Option<report::TrackReport>,
@@ -432,7 +431,6 @@ pub struct App {
     pub audio_cache: HashMap<String, AudioInfo>,
     /// The track mpv failed on, for `>` while stopped; inserts and removals clear it.
     pub failed_at: Option<usize>,
-    /// Failures since a file last loaded.
     err_streak: u32,
     restore: saved_queue::Restore,
     autosave: saved_queue::Autosave,
@@ -460,8 +458,7 @@ pub struct App {
     pub art_max_px: [u32; 2],
 
     pub scroll: ScrollStore,
-    /// Follows the playing row until the user browses; `o` re-arms it.
-    queue_follow: bool,
+    queue_follow: follow::QueueFollow,
     pub ui: UiSettings,
     /// The config just applied, for the parts `main` owns.
     pub reloaded: Option<Box<crate::config::Config>>,
@@ -475,6 +472,8 @@ pub struct App {
 
     msg_tx: UnboundedSender<Msg>,
 }
+
+const TRANSIENT: Duration = Duration::from_secs(2);
 
 /// Stops a dead server from running through the queue in seconds.
 const FAILED_STREAK_LIMIT: u32 = 3;
@@ -572,7 +571,7 @@ impl App {
             cover_due: false,
             art_max_px,
             scroll: ScrollStore::default(),
-            queue_follow: ui.auto_follow,
+            queue_follow: follow::QueueFollow::new(ui.auto_follow),
             ui: UiSettings::new(&ui),
             reloaded: None,
             status: String::new(),
@@ -593,9 +592,8 @@ impl App {
         self.current.and_then(|i| self.queue.items.get(i))
     }
 
-    /// Centered in the progress row for ~2s.
     pub fn transient(&mut self, msg: String) {
-        self.transient_secs(msg, 2, false);
+        self.transient_for(msg, TRANSIENT, false);
     }
 
     pub fn transient_err(&mut self, msg: String) {
@@ -612,6 +610,10 @@ impl App {
     }
 
     fn transient_secs(&mut self, msg: String, secs: u64, is_err: bool) {
+        self.transient_for(msg, Duration::from_secs(secs), is_err);
+    }
+
+    fn transient_for(&mut self, msg: String, shown: Duration, is_err: bool) {
         // one line always: a newline in a title must not push the layout
         self.status = crate::redact::escape_field(&crate::redact::redact_secrets(&msg));
         self.status_error = is_err;
@@ -619,13 +621,14 @@ impl App {
         let epoch = self.status_epoch;
         let tx = self.msg_tx.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(secs));
+            std::thread::sleep(shown);
             let _ = tx.send(Msg::ClearStatus(epoch));
         });
     }
 
     /// The epoch bump voids the pending `ClearStatus`, so a message from this key keeps its time.
     fn dismiss_status(&mut self) {
+        self.keep_follow_notice_if_shown();
         if self.status.is_empty() {
             return;
         }
@@ -693,7 +696,6 @@ impl App {
         Some(format!("sleep {label}"))
     }
 
-    /// `S`: 15 → 30 → 60 → off.
     fn cycle_sleep_timer(&mut self) {
         let next = match self.sleep_mins {
             None => Some(15),

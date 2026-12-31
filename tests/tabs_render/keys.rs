@@ -34,9 +34,8 @@ async fn status_clears_on_next_key() {
     app.queue.items = (0..10).map(track).collect();
     app.queue.state.select(Some(0));
 
-    // disarm queue follow first; that has its own status
     app.handle_msg(key('j'));
-    app.status = "Added: Starfall! 4".into();
+    app.transient("Added: Starfall! 4".into());
     app.handle_msg(key('j'));
     assert!(app.status.is_empty(), "navigation must dismiss the status");
 
@@ -183,7 +182,6 @@ async fn key_after_expired_prompt_not_swallowed() {
     app.playlists.focus = PlaylistsCol::Items;
     app.tab = Tab::Playlists;
     app.ui.confirm_playlist_over = 1000;
-    // times out at once, so the next key press is late
     app.confirm_timeout_secs = 0;
 
     app.handle_msg(enter());
@@ -433,7 +431,6 @@ async fn g_letter_jumps_to_first_matching_title() {
     app.handle_msg(key('b'));
     assert_eq!(app.browser.artists.state.selected(), Some(1));
 
-    // 'a' is append here, but after `g` it jumps
     app.handle_msg(key('g'));
     app.handle_msg(key('a'));
     assert_eq!(app.browser.artists.state.selected(), Some(0));
