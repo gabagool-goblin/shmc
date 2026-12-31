@@ -75,7 +75,7 @@
 | `src/cache.rs` | Private dirs and files |
 | `src/redact.rs` | Token redaction |
 | `src/plex/` | Requests, redirects and size limits (`http.rs`), library reads (`client.rs`), playlist writes (`playlist_save.rs`, `playlist_edit.rs`), the XML models (`models.rs`) and sonic analysis (`sonic.rs`) |
-| `src/playback/` | `mpv.rs` drives mpv; `cava.rs` runs the visualizer; `mpris/` publishes MPRIS on Linux |
+| `src/playback/` | `mpv/` drives mpv (`protocol.rs` is its JSON, `log.rs` its log); `cava.rs` runs the visualizer; `mpris/` publishes MPRIS on Linux |
 | `src/ui/app/` | State, keys, actions |
 | `src/ui/queue_seq.rs` | Queue request order |
 | `src/ui/playlist_load.rs` | A playlist replace, streamed page by page |

@@ -1,12 +1,19 @@
 //! Drives mpv over JSON IPC; mpv's playlist mirrors the queue, URLs only.
 
+mod log;
+mod protocol;
+
+pub use protocol::{LoadItem, MediaKey, MpvCmd, MpvEvent};
+
 use super::leveling::{self, Leveling};
 use crate::config::MpvConfig;
-use crate::redact::redact_secrets;
 use anyhow::{Context, Result};
+use log::{
+    abandon_log_pipe, mpv_log_pipe, spawn_log_reader, touched_longer_ago_than, STALE_SOCKET_MAX_AGE,
+};
+use protocol::{cmd_to_lines, command_name, parse_event, parse_reply, MEDIA_KEYS};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -16,102 +23,6 @@ use tokio::process::{Child, Command};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 use tracing::{debug, error, info, warn};
-
-/// `title` becomes `media-title`; without it an untagged file shows the token URL.
-#[derive(Debug, Clone)]
-pub struct LoadItem {
-    pub url: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone)]
-pub enum MpvCmd {
-    /// `loadfile replace`: `playlist-clear` would leave the playing entry behind.
-    Play(Vec<LoadItem>),
-    Append(Vec<LoadItem>),
-    AddCover(PathBuf),
-    /// Append, then move into place: mpv 0.36 has no `playlist-insert`.
-    Insert {
-        index: usize,
-        append_at: usize,
-        items: Vec<LoadItem>,
-    },
-    PlayIndex(usize),
-    Remove(usize),
-    Clear,
-    Stop,
-    TogglePause,
-    SetPause {
-        paused: bool,
-    },
-    Next,
-    Prev,
-    SeekRel(f64),
-    SeekAbs(f64),
-    SetVolume(f64),
-    SetLoop {
-        property: &'static str,
-        on: bool,
-    },
-    /// Move an entry so it ends at index `to`.
-    Move {
-        from: usize,
-        to: usize,
-    },
-    SetGain {
-        part: String,
-        db: f64,
-    },
-    /// Forgets every gain; `off` stops the script from waiting for new ones.
-    ResetGains {
-        off: bool,
-    },
-    GetProperty {
-        name: String,
-        request_id: u64,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MediaKey {
-    Toggle,
-    Play,
-    Pause,
-    Stop,
-    Next,
-    Prev,
-    Forward,
-    Rewind,
-    /// In ms.
-    SeekBy(i64),
-    /// In ms.
-    SeekTo(u64),
-}
-
-/// mpv key name, message word, key.
-const MEDIA_KEYS: [(&str, &str, MediaKey); 10] = [
-    ("PLAY", "toggle", MediaKey::Toggle),
-    ("PAUSE", "toggle", MediaKey::Toggle),
-    ("PLAYPAUSE", "toggle", MediaKey::Toggle),
-    ("PLAYONLY", "play", MediaKey::Play),
-    ("PAUSEONLY", "pause", MediaKey::Pause),
-    ("STOP", "stop", MediaKey::Stop),
-    ("NEXT", "next", MediaKey::Next),
-    ("PREV", "prev", MediaKey::Prev),
-    ("FORWARD", "forward", MediaKey::Forward),
-    ("REWIND", "rewind", MediaKey::Rewind),
-];
-
-#[derive(Debug, Clone)]
-pub enum MpvEvent {
-    Property { name: String, value: Option<Value> },
-    StartFile,
-    EndFile { reason: String },
-    Ready,
-    MediaKey(MediaKey),
-    FileLoaded,
-    Shutdown,
-}
 
 struct SocketCleanup(PathBuf);
 
@@ -453,145 +364,6 @@ async fn read_events<R: tokio::io::AsyncRead + Unpin>(
     }
 }
 
-/// mpv logs `loadfile` URLs with the token, so its log goes through a redacting FIFO.
-struct MpvLogPipe {
-    fifo: PathBuf,
-    log: PathBuf,
-    reader: std::fs::File,
-}
-
-fn mpv_log_pipe() -> Option<MpvLogPipe> {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let dir = match crate::cache::try_ensure_cache_dir() {
-        Ok(dir) => dir,
-        Err(e) => {
-            warn!(error = %e, "the cache dir is not private; mpv will not keep a log");
-            return None;
-        }
-    };
-
-    let log = crate::config::usable_log_dir()?.join("mpv.log");
-    crate::cache::open_private(&log, false).ok()?;
-
-    remove_stale_pipes(&dir, STALE_SOCKET_MAX_AGE);
-
-    let fifo = dir.join(format!("mpv-{}-{}.pipe", std::process::id(), nonce()));
-    let _ = std::fs::remove_file(&fifo);
-
-    let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).ok()?;
-    // SAFETY: `c_path` is a valid NUL-terminated path.
-    if unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) } != 0 {
-        warn!(
-            path = %fifo.display(),
-            error = %std::io::Error::last_os_error(),
-            "cannot create the mpv log FIFO; mpv will not keep a log"
-        );
-        return None;
-    }
-
-    let reader =
-        match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&fifo) {
-            Ok(f) => f,
-            Err(e) => {
-                warn!(path = %fifo.display(), error = %e, "cannot open the mpv log FIFO");
-                let _ = std::fs::remove_file(&fifo);
-                return None;
-            }
-        };
-
-    Some(MpvLogPipe { fifo, log, reader })
-}
-
-/// The returned flag says the reader is done.
-fn spawn_log_reader(pipe: MpvLogPipe) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
-    struct DoneOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
-    impl Drop for DoneOnDrop {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
-    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let flag = done.clone();
-    let log = pipe.log.clone();
-    std::thread::spawn(move || {
-        let _done = DoneOnDrop(flag);
-        let mut out = match crate::cache::open_private(&log, true) {
-            Ok(f) => f,
-            Err(e) => {
-                warn!(path = %log.display(), error = %e, "cannot write the mpv log");
-                let _ = std::fs::remove_file(&pipe.fifo);
-                return;
-            }
-        };
-        // `pipe.reader` stays open until this returns, so mpv's own open never blocks.
-        let reader = match std::fs::File::open(&pipe.fifo) {
-            Ok(f) => f,
-            Err(e) => {
-                warn!(path = %pipe.fifo.display(), error = %e, "cannot read the mpv log FIFO");
-                let _ = std::fs::remove_file(&pipe.fifo);
-                return;
-            }
-        };
-        drop(pipe.reader);
-        // Unlink now so a killed shmc leaves no FIFO behind.
-        let _ = std::fs::remove_file(&pipe.fifo);
-        copy_redacted(std::io::BufReader::new(reader), &mut out);
-        let _ = out.flush();
-    });
-    done
-}
-
-/// mpv can log non-UTF-8 names, and a full pipe would block it.
-fn copy_redacted(mut reader: impl BufRead, out: &mut impl Write) {
-    let mut buf = Vec::new();
-    let mut failed = false;
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) => break,
-            Ok(_) if failed => {}
-            Ok(_) => {
-                let text = String::from_utf8_lossy(&buf);
-                if let Err(e) = out.write_all(redact_secrets(&text).as_bytes()) {
-                    warn!(error = %e, "cannot write the mpv log; discarding the rest");
-                    failed = true;
-                }
-            }
-            Err(e) => {
-                warn!(error = %e, "reading the mpv log FIFO");
-                break;
-            }
-        }
-    }
-}
-
-/// A write-open frees a reader stuck in `open`.
-async fn abandon_log_pipe(fifo: &Path, done: &std::sync::atomic::AtomicBool) {
-    use std::os::unix::fs::OpenOptionsExt;
-    for _ in 0..50 {
-        if done.load(Ordering::SeqCst) {
-            break;
-        }
-        let _ = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo);
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    let _ = std::fs::remove_file(fifo);
-}
-
-/// The clock can be coarse, so a counter fills the low bits.
-fn nonce() -> u128 {
-    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let seq = u128::from(LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    (now << 8) | (seq & 0xFF)
-}
-
 /// In the 0700 run dir, never the temp dir: mpv's IPC can read the token URLs.
 fn socket_path_from(run_dir: std::io::Result<PathBuf>) -> Result<PathBuf> {
     let dir = run_dir.map_err(|e| {
@@ -605,10 +377,6 @@ fn socket_path_from(run_dir: std::io::Result<PathBuf>) -> Result<PathBuf> {
         .with_context(|| format!("cannot use {} as mpv's socket", sock.display()))?;
     Ok(sock)
 }
-
-/// mpv creates the socket node a moment before `listen()`; a second shmc
-/// sweeping inside that window must not unlink it.
-const STALE_SOCKET_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn remove_stale_sockets(dir: &Path, max_age: std::time::Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -628,37 +396,6 @@ fn remove_stale_sockets(dir: &Path, max_age: std::time::Duration) {
         if std::os::unix::net::UnixStream::connect(&path).is_err() {
             let _ = std::fs::remove_file(&path);
         }
-    }
-}
-
-fn remove_stale_pipes(dir: &Path, max_age: std::time::Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let now = std::time::SystemTime::now();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with("mpv-")
-            && name.ends_with(".pipe")
-            && touched_longer_ago_than(&entry.path(), now, max_age)
-        {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-}
-
-fn touched_longer_ago_than(
-    path: &Path,
-    now: std::time::SystemTime,
-    max_age: std::time::Duration,
-) -> bool {
-    let Ok(modified) = std::fs::metadata(path).and_then(|m| m.modified()) else {
-        return false;
-    };
-    match now.duration_since(modified) {
-        Ok(age) => age > max_age,
-        Err(_) => false,
     }
 }
 
@@ -686,148 +423,9 @@ async fn connect_with_retry(
     }
 }
 
-fn command_name(line: &str) -> String {
-    serde_json::from_str::<Value>(line)
-        .ok()
-        .and_then(|v| {
-            let command = v.get("command")?;
-            let verb = command.get(0).or_else(|| command.get("name"))?;
-            verb.as_str().map(str::to_string)
-        })
-        .unwrap_or_else(|| "unknown".into())
-}
-
-/// Named arguments: mpv 0.38 put `index` before `options`.
-fn loadfile_line(item: &LoadItem, flags: &str) -> String {
-    let title = item.title.trim();
-    let title = if title.is_empty() { "Untitled" } else { title };
-    json!({"command": {
-        "name": "loadfile",
-        "url": item.url,
-        "flags": flags,
-        "options": {"force-media-title": title},
-    }})
-    .to_string()
-}
-
-fn cmd_to_lines(cmd: MpvCmd) -> Vec<String> {
-    let v: Value = match cmd {
-        MpvCmd::Play(items) => {
-            return items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| loadfile_line(item, if i == 0 { "replace" } else { "append" }))
-                .collect();
-        }
-        MpvCmd::Append(items) => {
-            return items.iter().map(|item| loadfile_line(item, "append")).collect();
-        }
-        MpvCmd::Insert { index, append_at, items } => {
-            let mut lines: Vec<String> =
-                items.iter().map(|item| loadfile_line(item, "append")).collect();
-            for (i, _) in items.iter().enumerate() {
-                let from = append_at + i;
-                let to = index + i;
-                if from != to {
-                    lines.push(json!({"command": ["playlist-move", from, to]}).to_string());
-                }
-            }
-            return lines;
-        }
-        MpvCmd::AddCover(path) => {
-            json!({"command": ["video-add", path.to_string_lossy(), "auto"]})
-        }
-        MpvCmd::PlayIndex(i) => json!({"command": ["playlist-play-index", i]}),
-        MpvCmd::Remove(i) => json!({"command": ["playlist-remove", i]}),
-        MpvCmd::Clear => json!({"command": ["playlist-clear"]}),
-        MpvCmd::Stop => json!({"command": ["playlist-play-index", "none"]}),
-        MpvCmd::TogglePause => json!({"command": ["cycle", "pause"]}),
-        MpvCmd::SetPause { paused } => json!({"command": ["set_property", "pause", paused]}),
-        MpvCmd::Next => json!({"command": ["playlist-next", "force"]}),
-        MpvCmd::Prev => json!({"command": ["playlist-prev", "force"]}),
-        MpvCmd::SeekRel(secs) => json!({"command": ["seek", secs, "relative+exact"]}),
-        MpvCmd::SeekAbs(secs) => json!({"command": ["seek", secs, "absolute+exact"]}),
-        MpvCmd::SetVolume(v) => json!({"command": ["set_property", "volume", v]}),
-        MpvCmd::SetLoop { property, on } => json!({
-            "command": ["set_property", property, if on { "inf" } else { "no" }]
-        }),
-        MpvCmd::Move { from, to } => {
-            // mpv's target is an entry: moving forward lands one slot earlier.
-            let target = if from < to { to + 1 } else { to };
-            json!({"command": ["playlist-move", from, target]})
-        }
-        MpvCmd::SetGain { part, db } => {
-            json!({"command": ["set_property", format!("user-data/shmc/gain/{part}"), db]})
-        }
-        MpvCmd::ResetGains { off } => {
-            return vec![
-                json!({"command": ["set_property", "user-data/shmc/gain", {}]}).to_string(),
-                json!({"command": ["set_property", "user-data/shmc/off", off]}).to_string(),
-            ];
-        }
-        MpvCmd::GetProperty { name, request_id } => {
-            json!({"command": ["get_property", name], "request_id": request_id})
-        }
-    };
-    vec![v.to_string()]
-}
-
-fn parse_reply(line: &str) -> Option<(u64, Result<Value>)> {
-    let v: Value = serde_json::from_str(line).ok()?;
-    let request_id = v.get("request_id")?.as_u64()?;
-    match v.get("error").and_then(|e| e.as_str()) {
-        Some("success") | None => {
-            Some((request_id, Ok(v.get("data").cloned().unwrap_or(Value::Null))))
-        }
-        Some(other) => Some((request_id, Err(anyhow::anyhow!("mpv: {other}")))),
-    }
-}
-
-fn parse_event(line: &str) -> Option<MpvEvent> {
-    let v: Value = serde_json::from_str(line).ok()?;
-    match v.get("event")?.as_str()? {
-        "property-change" => Some(MpvEvent::Property {
-            name: v.get("name")?.as_str()?.to_string(),
-            value: v.get("data").cloned(),
-        }),
-        "start-file" => Some(MpvEvent::StartFile),
-        "end-file" => Some(MpvEvent::EndFile {
-            reason: v.get("reason").and_then(|r| r.as_str()).unwrap_or("unknown").to_string(),
-        }),
-        "client-message" => {
-            let args = v.get("args")?.as_array()?;
-            if args.first()?.as_str()? != "shmc-media" {
-                return None;
-            }
-            let word = args.get(1)?.as_str()?;
-            MEDIA_KEYS.iter().find(|(_, w, _)| *w == word).map(|(_, _, k)| MpvEvent::MediaKey(*k))
-        }
-        "file-loaded" => Some(MpvEvent::FileLoaded),
-        "shutdown" => Some(MpvEvent::Shutdown),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn log_reader_keeps_draining_after_write_error() {
-        struct Full;
-        impl Write for Full {
-            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-                Err(std::io::Error::other("disk full"))
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let feed: Vec<u8> = (0..1000).flat_map(|i| format!("line {i}\n").into_bytes()).collect();
-        let mut source = std::io::Cursor::new(feed.clone());
-        copy_redacted(std::io::BufReader::with_capacity(64, &mut source), &mut Full);
-        assert_eq!(source.position(), feed.len() as u64, "the pipe must be read to EOF");
-    }
 
     #[test]
     fn socket_lives_in_private_run_dir() {
@@ -918,165 +516,6 @@ mod tests {
     }
 
     #[test]
-    fn set_pause_sets_property_not_cycle() {
-        let paused = cmd_to_lines(MpvCmd::SetPause { paused: true });
-        assert!(paused[0].contains("\"set_property\""));
-        assert!(paused[0].contains("\"pause\""));
-        assert!(paused[0].contains("true"));
-        assert!(!paused[0].contains("cycle"), "a toggle depends on mpv's state");
-        let resumed = cmd_to_lines(MpvCmd::SetPause { paused: false });
-        assert!(resumed[0].contains("false"));
-    }
-
-    #[test]
-    fn set_loop_sets_inf_and_no() {
-        let on = cmd_to_lines(MpvCmd::SetLoop { property: "loop-playlist", on: true });
-        assert!(on[0].contains("\"set_property\""));
-        assert!(on[0].contains("loop-playlist"));
-        assert!(on[0].contains("\"inf\""));
-
-        let off = cmd_to_lines(MpvCmd::SetLoop { property: "loop-file", on: false });
-        assert!(off[0].contains("\"no\""));
-    }
-
-    fn item(url: &str, title: &str) -> LoadItem {
-        LoadItem { url: url.into(), title: title.into() }
-    }
-
-    fn loadfile_args(line: &str) -> Value {
-        let v: Value = serde_json::from_str(line).expect("json");
-        assert_eq!(v["command"]["name"], "loadfile", "{line}");
-        v["command"].clone()
-    }
-
-    #[test]
-    fn every_loadfile_carries_its_title() {
-        let items = || vec![item("http://plex/1?X-Plex-Token=T", "One"), item("u2", "Two, b=c")];
-        let cmds = [
-            MpvCmd::Play(items()),
-            MpvCmd::Append(items()),
-            MpvCmd::Insert { index: 0, append_at: 5, items: items() },
-        ];
-        for cmd in cmds {
-            let lines: Vec<String> =
-                cmd_to_lines(cmd).into_iter().filter(|l| l.contains("loadfile")).collect();
-            assert_eq!(lines.len(), 2);
-            let a = loadfile_args(&lines[0]);
-            assert_eq!(a["options"]["force-media-title"], "One");
-            assert_eq!(a["url"], "http://plex/1?X-Plex-Token=T");
-            let b = loadfile_args(&lines[1]);
-            assert_eq!(b["options"]["force-media-title"], "Two, b=c");
-            assert_eq!(b["url"], "u2");
-            assert!(!a["options"].to_string().contains("X-Plex-Token"));
-        }
-    }
-
-    #[test]
-    fn a_blank_title_is_sent_as_untitled() {
-        let lines = cmd_to_lines(MpvCmd::Append(vec![
-            item("u1", ""),
-            item("u2", "  \t "),
-            item("u3", " X "),
-        ]));
-        let titles: Vec<String> = lines
-            .iter()
-            .map(|l| loadfile_args(l)["options"]["force-media-title"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(titles, ["Untitled", "Untitled", "X"]);
-    }
-
-    #[test]
-    fn insert_appends_then_moves_into_place() {
-        let lines = cmd_to_lines(MpvCmd::Insert {
-            index: 1,
-            append_at: 3,
-            items: vec![item("a", "A"), item("b", "B")],
-        });
-        assert_eq!(lines.len(), 4, "two appends then two moves: {lines:?}");
-        assert_eq!(command_name(&lines[0]), "loadfile");
-        assert_eq!(command_name(&lines[1]), "loadfile");
-        assert!(lines[2].contains("[\"playlist-move\",3,1]"), "{}", lines[2]);
-        assert!(lines[3].contains("[\"playlist-move\",4,2]"), "{}", lines[3]);
-    }
-
-    #[test]
-    fn play_replaces_the_whole_playlist() {
-        let lines = cmd_to_lines(MpvCmd::Play(vec![item("a", "A"), item("b", "B")]));
-        assert_eq!(lines.len(), 2, "replace then append: {lines:?}");
-        let first = loadfile_args(&lines[0]);
-        assert_eq!((first["url"].as_str(), first["flags"].as_str()), (Some("a"), Some("replace")));
-        let second = loadfile_args(&lines[1]);
-        assert_eq!((second["url"].as_str(), second["flags"].as_str()), (Some("b"), Some("append")));
-        assert!(
-            !lines.iter().any(|l| l.contains("playlist-clear")),
-            "playlist-clear keeps the playing entry: {lines:?}"
-        );
-
-        let empty = cmd_to_lines(MpvCmd::Play(Vec::new()));
-        assert!(empty.is_empty(), "an empty Play sends nothing");
-    }
-
-    #[test]
-    fn logged_command_metadata_has_no_payload() {
-        let lines = cmd_to_lines(MpvCmd::Play(vec![item(
-            "http://plex/x?X-Plex-Token=SECRETTOKEN123",
-            "T",
-        )]));
-        assert_eq!(command_name(&lines[0]), "loadfile");
-        assert!(
-            !command_name(&lines[0]).contains("SECRETTOKEN123"),
-            "the debug log must not carry the URL"
-        );
-    }
-
-    #[test]
-    fn get_property_carries_a_request_id() {
-        let lines =
-            cmd_to_lines(MpvCmd::GetProperty { name: "playlist-pos".into(), request_id: 7 });
-        assert_eq!(lines.len(), 1);
-        let v: Value = serde_json::from_str(&lines[0]).expect("json");
-        assert_eq!(v["command"][0], "get_property");
-        assert_eq!(v["command"][1], "playlist-pos");
-        assert_eq!(v["request_id"], 7);
-        assert_eq!(command_name(&lines[0]), "get_property");
-    }
-
-    #[test]
-    fn reply_matched_by_request_id() {
-        let (id, reply) =
-            parse_reply(r#"{"request_id":7,"error":"success","data":3}"#).expect("a reply");
-        assert_eq!(id, 7);
-        assert_eq!(reply.expect("data"), json!(3));
-
-        let (id, reply) =
-            parse_reply(r#"{"request_id":8,"error":"property unavailable"}"#).expect("a reply");
-        assert_eq!(id, 8);
-        assert!(reply.is_err());
-
-        assert!(parse_reply(r#"{"error":"success"}"#).is_none());
-        assert!(
-            parse_reply(r#"{"event":"property-change","name":"playlist-pos","data":3}"#).is_none()
-        );
-    }
-
-    #[test]
-    fn move_uses_final_index_semantics() {
-        let forward = cmd_to_lines(MpvCmd::Move { from: 0, to: 2 });
-        assert!(
-            forward[0].contains("[\"playlist-move\",0,3]"),
-            "moving forward must target to + 1: {}",
-            forward[0]
-        );
-
-        let backward = cmd_to_lines(MpvCmd::Move { from: 3, to: 1 });
-        assert!(
-            backward[0].contains("[\"playlist-move\",3,1]"),
-            "moving backward keeps the target index: {}",
-            backward[0]
-        );
-    }
-
-    #[test]
     fn ytdl_off_but_user_can_enable() {
         let cfg = MpvConfig {
             path: "mpv".into(),
@@ -1136,23 +575,6 @@ mod tests {
             ),
             "the bad line is skipped; only EOF ends the reader: {got:?}"
         );
-    }
-
-    #[test]
-    fn only_old_log_pipes_are_swept() {
-        let tmp = tempfile::tempdir().unwrap();
-        let old = tmp.path().join("mpv-1-2.pipe");
-        let fresh = tmp.path().join("mpv-3-4.pipe");
-        let other = tmp.path().join("album.pipe");
-        for f in [&old, &fresh, &other] {
-            std::fs::write(f, b"").unwrap();
-        }
-        age_by(&old, std::time::Duration::from_secs(3600));
-        age_by(&other, std::time::Duration::from_secs(3600));
-        remove_stale_pipes(tmp.path(), STALE_SOCKET_MAX_AGE);
-        assert!(!old.exists(), "a stale log FIFO must be cleaned up");
-        assert!(fresh.exists(), "a fresh one may belong to a starting mpv");
-        assert!(other.exists(), "only our own names are swept");
     }
 
     #[test]
