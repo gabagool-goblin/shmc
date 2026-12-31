@@ -308,3 +308,95 @@ async fn a_playlist_reload_with_focus_on_the_list_keeps_the_preview_row() {
     });
     assert_eq!(app.playlists.tracks.state.selected(), Some(0));
 }
+
+fn is_typing(app: &TestApp, text: &str) -> bool {
+    app.filter_typing().is_some_and(|(typed, ..)| typed == text)
+}
+
+#[tokio::test]
+async fn a_browser_reload_waits_for_the_filter_being_typed() {
+    let without_the_artist = || Msg::ArtistsLoaded(vec![artist("a0")]);
+    let without_the_album = || Msg::AlbumsLoaded {
+        artist_key: "a1".into(),
+        albums: vec![album("b0", "Alpha", "x", 2001)],
+    };
+    let cases = [
+        (BrowserCol::Tracks, without_the_artist(), BrowserCol::Artists),
+        (BrowserCol::Albums, without_the_artist(), BrowserCol::Artists),
+        (BrowserCol::Tracks, without_the_album(), BrowserCol::Albums),
+    ];
+    for (column, reply, after) in cases {
+        let (mut app, _plex) = open_browser().await;
+        app.browser.focus = column;
+        keys(&mut app, "/a");
+        app.handle_msg(reply);
+        keys(&mut app, "ia");
+        assert!(is_typing(&app, "aia"));
+        assert!(app.queue.items.is_empty(), "a typed letter must not add a track");
+        app.handle_msg(enter());
+        assert_eq!(app.browser.focus, after);
+        assert!(app.browser.tracks.items.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_newer_artist_list_replaces_one_kept_back() {
+    let (mut app, _plex) = open_browser().await;
+    keys(&mut app, "/a");
+    app.handle_msg(Msg::ArtistsLoaded(vec![artist("a0")]));
+    app.handle_msg(Msg::ArtistsLoaded(vec![artist("a0"), artist("a1")]));
+    app.handle_msg(enter());
+    assert_eq!(app.browser.artists.items.len(), 2);
+    assert_eq!(app.browser.focus, BrowserCol::Tracks);
+}
+
+#[tokio::test]
+async fn a_closing_playlist_waits_for_the_filter_being_typed() {
+    for deleted_here in [false, true] {
+        let (mut app, _plex) = writable_app().await;
+        open_playlist(&mut app, false, 5);
+        let id = app.playlists.tracks_for.clone().expect("an open playlist");
+        let closed = id.clone();
+        keys(&mut app, "/a");
+        if deleted_here {
+            app.handle_msg(Msg::PlaylistEdited(EditReply::Deleted {
+                id,
+                name: "x".into(),
+                outcome: Change::Done,
+            }));
+        } else {
+            load_playlists(&mut app, &["other"]);
+        }
+        keys(&mut app, "ia");
+        assert!(is_typing(&app, "aia"));
+        app.handle_msg(key_code(KeyCode::Esc));
+        assert_ne!(app.playlists.tracks_for, Some(closed));
+        assert_eq!(app.playlists.focus, shmc::ui::app::PlaylistsCol::List);
+    }
+}
+
+#[tokio::test]
+async fn quitting_while_typing_applies_a_delete_that_was_kept_back() {
+    let deleted = || {
+        Msg::PlaylistEdited(EditReply::Deleted {
+            id: "p1".into(),
+            name: "Road Trip".into(),
+            outcome: Change::Done,
+        })
+    };
+    for before_the_quit in [true, false] {
+        let (mut app, _plex) = writable_app().await;
+        open_playlist(&mut app, false, 5);
+        run_cmd(&mut app, "delete");
+        keys(&mut app, "y/a");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        if before_the_quit {
+            app.handle_msg(deleted());
+        } else {
+            tx.send(deleted()).unwrap();
+        }
+        app.handle_msg(Msg::Quit);
+        assert!(app.finish_playlist_edits(&mut rx, Duration::from_millis(100)));
+        assert!(app.playlists.list.items.is_empty());
+    }
+}
