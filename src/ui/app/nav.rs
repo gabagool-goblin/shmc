@@ -489,8 +489,9 @@ impl App {
         match target {
             Some(vi) => {
                 self.with_sel(|st, _| st.select(Some(vi)));
-                self.transient(format!("jump: {}", needle.to_uppercase()));
-                self.pause_queue_follow();
+                if !self.pause_queue_follow() {
+                    self.transient(format!("jump: {}", needle.to_uppercase()));
+                }
             }
             None => self.transient(format!("no row starts with {}", needle.to_uppercase())),
         }

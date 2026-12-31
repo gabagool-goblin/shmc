@@ -1,6 +1,7 @@
 use super::{move_sel, App, ListRef, PlexCmd, QueueAction, Tab};
 use crate::playback::{MediaKey, MpvCmd};
 use crate::ui::keymap::{self, Act, KeyCtx};
+use crate::ui::scroll::ScrollId;
 use std::time::Duration;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -350,7 +351,6 @@ impl App {
         self.search.input.push_str(text);
     }
 
-    /// Stepping past the newest entry returns to an empty input.
     fn search_history(&mut self, dir: i32) {
         let len = self.search.history.len();
         if len == 0 {
@@ -395,6 +395,10 @@ impl App {
             KeyCode::Up => self.with_sel(|st, vis| move_sel(st, vis, -1)),
             KeyCode::Down => self.with_sel(|st, vis| move_sel(st, vis, 1)),
             _ => {}
+        }
+        if self.filter_typing().is_none() {
+            // not on `/`: the filter line covers the message
+            self.pause_queue_follow();
         }
     }
 
@@ -669,14 +673,8 @@ impl App {
             Act::Activate => self.activate(),
             Act::AddToQueue => self.add_selected(QueueAction::Append),
             Act::PlayNext => self.add_selected(QueueAction::PlayNext),
-            Act::MoveQueueUp => {
-                self.pause_queue_follow();
-                self.move_queue(-1);
-            }
-            Act::MoveQueueDown => {
-                self.pause_queue_follow();
-                self.move_queue(1);
-            }
+            Act::MoveQueueUp => self.move_queue(-1),
+            Act::MoveQueueDown => self.move_queue(1),
             Act::Play => {
                 if let Some(real) = self.real_at(ListRef::Queue) {
                     self.play_queue_index(real);
@@ -701,8 +699,10 @@ impl App {
             Act::Back => self.back(),
 
             Act::StartFilter => {
-                self.pause_queue_follow();
                 let l = self.active_list();
+                if l == ListRef::Queue {
+                    self.scroll.release_top(ScrollId::Queue);
+                }
                 if let Some(f) = self.filter_mut(l) {
                     f.typing = true;
                 }
