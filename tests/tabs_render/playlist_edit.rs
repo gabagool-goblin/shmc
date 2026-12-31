@@ -65,6 +65,56 @@ async fn add_by_name_matches_any_case() {
 }
 
 #[tokio::test]
+async fn add_acts_on_the_track_highlighted_when_the_command_began() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    queue_with_cursor(&mut app, 3, 1);
+    app.current = Some(1);
+    app.stopped = false;
+    keys(&mut app, ":add Night Drive");
+    app.handle_msg(playlist_pos(2));
+    assert_eq!(app.queue.state.selected(), Some(2), "the Queue follows");
+    app.handle_msg(enter());
+    let sent = edits(&mut plex);
+    let [PlaylistEdit::Add { keys, .. }] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(keys[..], ["t1"]);
+}
+
+#[tokio::test]
+async fn add_acts_on_the_album_highlighted_when_the_command_began() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    app.tab = Tab::Browser;
+    app.browser.focus = shmc::ui::app::BrowserCol::Albums;
+    app.browser.albums_for = Some("a1".into());
+    let album = |k| super::discover::album(k, k, "x", 2001);
+    app.browser.albums.items = vec![album("b0"), album("b1")];
+    app.browser.albums.state.select(Some(0));
+    keys(&mut app, ":add Night Drive");
+    app.handle_msg(Msg::AlbumsLoaded { artist_key: "a1".into(), albums: vec![album("b1")] });
+    app.handle_msg(enter());
+    let read = last_sent(&mut plex, |c| match c {
+        PlexCmd::ResolveAddTracks { key, .. } => Some(key),
+        _ => None,
+    });
+    assert_eq!(read.as_deref(), Some("b0"));
+}
+
+#[tokio::test]
+async fn add_begun_before_the_tracks_loaded_says_why_nothing_happened() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    app.tab = Tab::Browser;
+    app.browser.focus = shmc::ui::app::BrowserCol::Tracks;
+    app.browser.tracks_for = Some("b1".into());
+    keys(&mut app, ":add Night Drive");
+    app.handle_msg(Msg::TracksLoaded { album_key: "b1".into(), tracks: vec![track(0)] });
+    app.handle_msg(enter());
+    assert!(app.status_error && app.status.contains("nothing was highlighted"), "{}", app.status);
+    assert!(edits(&mut plex).is_empty());
+}
+
+#[tokio::test]
 async fn add_by_unknown_name_creates_it_after_y() {
     let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);

@@ -92,7 +92,6 @@ fn parse_command(raw: &str) -> Command<'_> {
     }
 }
 
-/// Ctrl-/Alt-letters are shortcuts, never text for an input box.
 pub(super) fn has_ctrl_or_alt(key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyModifiers;
     key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -281,7 +280,6 @@ impl App {
             }
         }
 
-        // `gg` only where a lone `g` is unbound
         if after_g {
             if ctx == KeyCtx::Browser {
                 self.pending_goto = None;
@@ -424,7 +422,6 @@ impl App {
         }
     }
 
-    /// Clears the filter but keeps the cursor on the same underlying item.
     pub(super) fn close_filter(&mut self) {
         let l = self.active_list();
         let total = self.total_len(l);
@@ -461,6 +458,7 @@ impl App {
     }
 
     fn run_command(&mut self, raw: &str) {
+        let target = std::mem::take(&mut self.command.target);
         match parse_command(raw) {
             Command::Empty => {}
             Command::Quit => self.should_quit = true,
@@ -507,10 +505,10 @@ impl App {
             Command::Clear => self.ask_clear_queue(),
             Command::Save(name) => self.save_queue_as_playlist(name),
             Command::BadSave => self.transient_err("usage: :save <name>".into()),
-            Command::Add(name) => self.add_command(name),
-            Command::Rename(name) => self.rename_command(name),
+            Command::Add(name) => self.add_command(name, target),
+            Command::Rename(name) => self.rename_command(name, target),
             Command::BadRename => self.transient_err("usage: :rename <name>".into()),
-            Command::Delete => self.delete_command(),
+            Command::Delete => self.delete_command(target),
             Command::Shuffle => self.exec(Act::ToggleShuffle),
             Command::Repeat => self.exec(Act::ToggleRepeat),
             Command::Single => self.exec(Act::ToggleSingle),
@@ -715,6 +713,7 @@ impl App {
             Act::OpenCommand => {
                 self.command.typing = true;
                 self.command.text.clear();
+                self.command.target = self.command_target();
             }
 
             Act::TogglePause => {

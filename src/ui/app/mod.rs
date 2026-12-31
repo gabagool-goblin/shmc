@@ -18,6 +18,7 @@ use ui_settings::UiSettings;
 
 mod activate;
 mod adventure;
+mod command_target;
 mod discover;
 mod events;
 mod follow;
@@ -269,6 +270,7 @@ pub struct SearchState {
 pub struct CommandMode {
     pub typing: bool,
     pub text: String,
+    target: command_target::CommandTarget,
 }
 
 pub const COVER_DWELL: std::time::Duration = std::time::Duration::from_millis(120);
