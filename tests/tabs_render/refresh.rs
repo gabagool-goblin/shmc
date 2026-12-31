@@ -230,6 +230,7 @@ async fn a_rename_confirmed_while_the_list_loads_asks_again_and_the_old_reply_is
 
     app.handle_msg(Msg::PlaylistEdited(EditReply::Renamed {
         id: "p1".into(),
+        name: "Old name".into(),
         title: "Night".into(),
         outcome: Change::Done,
     }));

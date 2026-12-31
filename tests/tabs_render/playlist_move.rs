@@ -157,6 +157,7 @@ async fn a_due_timer_leaves_the_move_pending_while_another_edit_runs() {
     assert!(matches!(&sent[..], [PlaylistEdit::Rename { .. }]), "{sent:?}");
     app.handle_msg(Msg::PlaylistEdited(EditReply::Renamed {
         id: "p1".into(),
+        name: "Old name".into(),
         title: "Night Out".into(),
         outcome: Change::Done,
     }));

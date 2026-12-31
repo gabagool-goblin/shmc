@@ -1,35 +1,33 @@
 //! Renaming and deleting a playlist from the Playlists tab.
 
+use super::command_target::{CommandTarget, PlaylistTarget};
 use super::playlist_edit::{plural, Ask};
-use super::{App, ListRef, PlaylistsCol, Tab};
+use super::{App, ListRef, PlaylistsCol};
 use crate::plex::playlist_edit::{Change, PlaylistEdit};
 
-struct Target {
-    id: String,
-    title: String,
-    count: Option<u32>,
-}
-
 impl App {
-    /// The highlighted playlist with focus on the list, the open one with focus on its tracks.
-    fn playlist_target(&mut self, command: &str) -> Option<Target> {
-        if self.tab != Tab::Playlists {
-            self.transient_err(format!(":{command} works in the Playlists tab"));
+    fn playlist_named(&mut self, target: CommandTarget, command: &str) -> Option<PlaylistTarget> {
+        let Some(mut playlist) = target.playlist else {
+            self.transient_err(if target.in_playlists {
+                format!("no playlist was highlighted for :{command}")
+            } else {
+                format!(":{command} works in the Playlists tab")
+            });
             return None;
+        };
+        // `check_name` refuses a change that names an old title
+        if let Some(p) = self.playlists.list.items.iter().find(|p| p.rating_key == playlist.id) {
+            playlist.title.clone_from(&p.title);
+            playlist.count = p.item_count;
         }
-        let id = match self.playlists.focus {
-            PlaylistsCol::List => self.selected_playlist_key(),
-            PlaylistsCol::Items => self.playlists.tracks_for.clone(),
-        }?;
-        let p = self.playlists.list.items.iter().find(|p| p.rating_key == id)?;
-        Some(Target { id, title: p.title.clone(), count: p.item_count })
+        Some(playlist)
     }
 
-    pub(super) fn rename_command(&mut self, name: &str) {
+    pub(super) fn rename_command(&mut self, name: &str, target: CommandTarget) {
         if self.playlists_read_only() {
             return;
         }
-        let Some(target) = self.playlist_target("rename") else { return };
+        let Some(target) = self.playlist_named(target, "rename") else { return };
         let wanted = name.to_lowercase();
         let taken = self
             .playlists
@@ -51,11 +49,11 @@ impl App {
         self.send_edit(edit, "renaming…");
     }
 
-    pub(super) fn delete_command(&mut self) {
+    pub(super) fn delete_command(&mut self, target: CommandTarget) {
         if self.playlists_read_only() {
             return;
         }
-        let Some(target) = self.playlist_target("delete") else { return };
+        let Some(target) = self.playlist_named(target, "delete") else { return };
         let size = match target.count {
             Some(n) => format!(" ({n} track{})", plural(n as usize)),
             None => String::new(),
@@ -86,9 +84,7 @@ impl App {
         self.playlists.list.settle(kept, |p| &p.rating_key);
     }
 
-    pub(super) fn renamed(&mut self, id: String, title: String, outcome: Change) {
-        let old = self.playlists.list.items.iter().find(|p| p.rating_key == id);
-        let old = old.map_or_else(|| title.clone(), |p| p.title.clone());
+    pub(super) fn renamed(&mut self, id: String, name: String, title: String, outcome: Change) {
         match outcome {
             Change::Done => {
                 let keep = self.selected_playlist_key();
@@ -99,9 +95,9 @@ impl App {
                 self.reload_playlists_after_edit();
                 self.transient(format!("renamed to \"{title}\""));
             }
-            Change::Missing => self.playlist_gone(&old),
+            Change::Missing => self.playlist_gone(&name),
             Change::Failed(reason) => {
-                self.transient_err(format!("could not rename \"{old}\": {reason}"));
+                self.transient_err(format!("could not rename \"{name}\": {reason}"));
                 self.request_playlists();
             }
         }

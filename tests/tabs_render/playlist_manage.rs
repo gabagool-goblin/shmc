@@ -3,7 +3,12 @@ use super::*;
 use shmc::plex::playlist_edit::{Change, EditReply, PlaylistEdit};
 
 fn renamed_reply(id: &str, title: &str, outcome: Change) -> Msg {
-    Msg::PlaylistEdited(EditReply::Renamed { id: id.into(), title: title.into(), outcome })
+    Msg::PlaylistEdited(EditReply::Renamed {
+        id: id.into(),
+        name: "Old name".into(),
+        title: title.into(),
+        outcome,
+    })
 }
 
 fn deleted_reply(id: &str, name: &str, outcome: Change) -> Msg {
@@ -18,6 +23,67 @@ async fn rename_sends_the_highlighted_playlist_and_the_new_name() {
     let sent = edits(&mut plex);
     let [PlaylistEdit::Rename { id, title, .. }] = &sent[..] else { panic!("{sent:?}") };
     assert_eq!((id.as_str(), title.as_str()), ("p1", "Late  Drive"));
+}
+
+#[tokio::test]
+async fn rename_and_delete_act_on_the_playlist_highlighted_when_the_command_began() {
+    for on_tracks in [false, true] {
+        for command in ["rename New", "delete"] {
+            let (mut app, mut plex) = writable_app().await;
+            open_playlist(&mut app, false, 3);
+            if !on_tracks {
+                app.handle_msg(key('h'));
+            }
+            keys(&mut app, ":");
+            keys(&mut app, command);
+            let epoch = app.playlists.list_epoch;
+            let other = vec![listed_playlist("p2", "Other", 4)];
+            app.handle_msg(Msg::PlaylistsLoaded { epoch, result: Ok(other) });
+            app.handle_msg(enter());
+            app.handle_msg(key('y'));
+            let sent = edits(&mut plex);
+            let [PlaylistEdit::Rename { id, .. } | PlaylistEdit::Delete { id, .. }] = &sent[..]
+            else {
+                panic!("{sent:?}")
+            };
+            assert_eq!(id, "p1", "{command}, on the tracks: {on_tracks}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn delete_names_the_playlist_as_a_rename_left_it_while_typing() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 3);
+    keys(&mut app, ":delete");
+    app.handle_msg(renamed_reply("p1", "Night Trip", Change::Done));
+    app.handle_msg(enter());
+    app.handle_msg(key('y'));
+    let sent = edits(&mut plex);
+    assert!(matches!(&sent[..], [PlaylistEdit::Delete { name, .. }] if name == "Night Trip"));
+}
+
+#[tokio::test]
+async fn a_command_begun_before_the_list_loaded_says_why_nothing_happened() {
+    let (mut app, mut plex) = writable_app().await;
+    app.tab = Tab::Playlists;
+    keys(&mut app, ":delete");
+    let epoch = app.playlists.list_epoch;
+    let list = vec![listed_playlist("p1", "Road Trip", 3)];
+    app.handle_msg(Msg::PlaylistsLoaded { epoch, result: Ok(list) });
+    app.handle_msg(enter());
+    assert!(app.status_error && app.status.contains("no playlist"), "{}", app.status);
+    app.handle_msg(key('y'));
+    assert!(edits(&mut plex).is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_rename_names_the_playlist_by_its_own_name() {
+    for outcome in [Change::Missing, Change::Failed("HTTP 500".into())] {
+        let (mut app, _plex) = writable_app().await;
+        app.handle_msg(renamed_reply("gone", "Autumn", outcome));
+        assert!(app.status.contains("\"Old name\""), "{}", app.status);
+    }
 }
 
 #[tokio::test]

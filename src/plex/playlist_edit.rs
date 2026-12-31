@@ -92,7 +92,7 @@ pub enum EditReply {
     Removed { id: String, name: String, outcome: RemoveOutcome },
     Restored { id: String, name: String, outcome: RestoreOutcome },
     Moved { id: String, name: String, outcome: Change },
-    Renamed { id: String, title: String, outcome: Change },
+    Renamed { id: String, name: String, title: String, outcome: Change },
     Deleted { id: String, name: String, outcome: Change },
 }
 
@@ -117,7 +117,7 @@ impl PlaylistEdit {
             }
             Self::Rename { id, name, title } => {
                 let outcome = change(client.rename_playlist(&id, &name, &title).await);
-                EditReply::Renamed { id, title, outcome }
+                EditReply::Renamed { id, name, title, outcome }
             }
             Self::Delete { id, name } => {
                 let outcome = change(client.delete_playlist(&id, &name).await);

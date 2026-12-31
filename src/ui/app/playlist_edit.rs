@@ -1,5 +1,6 @@
 //! Creating and editing Plex playlists: `:save`, `:add` and the replies to changes.
 
+use super::command_target::CommandTarget;
 use super::playlist_move::Moves;
 use super::playlist_picker::Picker;
 use super::playlist_remove::{Removing, Undo};
@@ -41,6 +42,7 @@ enum Lookup {
     Refused,
 }
 
+#[derive(Debug)]
 pub(super) struct Collection {
     kind: AddKind,
     key: String,
@@ -108,7 +110,7 @@ impl App {
         }
     }
 
-    fn tracks_to_add(&mut self) -> Vec<String> {
+    pub(super) fn tracks_to_add(&self) -> Vec<String> {
         let range = self.visual_range();
         let list = self.active_list();
         let ranged = range.and_then(|(lo, hi)| {
@@ -120,11 +122,9 @@ impl App {
                     .collect::<Vec<_>>(),
             )
         });
-        if let Some(keys) = ranged {
-            self.visual = None;
-            return keys;
-        }
-        self.highlighted_track().map(|(key, _, _)| vec![key]).unwrap_or_default()
+        ranged.unwrap_or_else(|| {
+            self.highlighted_track().map(|(key, _, _)| vec![key]).unwrap_or_default()
+        })
     }
 
     pub(super) fn playlists_read_only(&mut self) -> bool {
@@ -166,18 +166,19 @@ impl App {
         self.playlist_edit.question.is_some()
     }
 
-    pub(super) fn add_command(&mut self, name: &str) {
+    pub(super) fn add_command(&mut self, name: &str, target: CommandTarget) {
         if self.playlists_read_only() {
             return;
         }
-        let keys = self.tracks_to_add();
+        let keys = target.tracks;
         if keys.is_empty() {
-            match self.highlighted_collection() {
+            match target.collection {
                 Some(c) => self.add_collection(c, name),
-                None => self.transient_err("no track to add".into()),
+                None => self.transient_err("nothing was highlighted for :add".into()),
             }
             return;
         }
+        self.visual = None;
         if self.edit_busy() {
             return;
         }
@@ -188,7 +189,7 @@ impl App {
         }
     }
 
-    fn highlighted_collection(&self) -> Option<Collection> {
+    pub(super) fn highlighted_collection(&self) -> Option<Collection> {
         let list = self.active_list();
         let real = self.real_at(list)?;
         let (kind, key, label, section) = match list {
@@ -326,7 +327,6 @@ impl App {
         self.transient_secs(question, self.confirm_timeout_secs, false);
     }
 
-    /// `y` answers, anything else cancels; a lapsed question lets the key through.
     pub(super) fn answer_playlist_question(&mut self, key: KeyCode) -> bool {
         let Some(q) = self.playlist_edit.question.take() else { return false };
         if q.armed_at.elapsed() >= Duration::from_secs(self.confirm_timeout_secs) {
@@ -411,7 +411,9 @@ impl App {
             EditReply::Removed { id, name, outcome } => self.removed(id, name, outcome),
             EditReply::Restored { id, name, outcome } => self.restored(id, name, outcome),
             EditReply::Moved { id, name, outcome } => self.moved(id, name, outcome),
-            EditReply::Renamed { id, title, outcome } => self.renamed(id, title, outcome),
+            EditReply::Renamed { id, name, title, outcome } => {
+                self.renamed(id, name, title, outcome);
+            }
             EditReply::Deleted { id, name, outcome } => self.deleted(id, name, outcome),
         }
         self.repick_playlist(picked);
@@ -458,7 +460,6 @@ impl App {
         self.refresh_playlist_preview(id);
     }
 
-    /// Writes were turned off, and an answer would still send one.
     pub(super) fn drop_write_questions(&mut self) {
         self.playlist_edit.picker = None;
         self.playlist_edit.question = None;
@@ -468,7 +469,6 @@ impl App {
     pub(super) fn refresh_playlist_preview(&mut self, id: &str) {
         self.playlists.preview_cache.remove(id);
         if self.playlists.tracks_for.as_deref() == Some(id) {
-            // A delayed preview of it is no longer due.
             self.preview_epoch = self.preview_epoch.wrapping_add(1);
             self.load_playlist_preview(id.to_string());
         }
