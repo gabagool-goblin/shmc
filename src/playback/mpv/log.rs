@@ -1,21 +1,18 @@
 //! mpv logs `loadfile` URLs with the token, so its log goes through a redacting FIFO.
 
 use crate::redact::redact_secrets;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use tracing::warn;
 
 pub(super) struct MpvLogPipe {
     pub(super) fifo: PathBuf,
-    log: PathBuf,
+    log: std::fs::File,
     reader: std::fs::File,
 }
 
 pub(super) fn mpv_log_pipe() -> Option<MpvLogPipe> {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::OpenOptionsExt;
-
     let dir = match crate::cache::try_ensure_cache_dir() {
         Ok(dir) => dir,
         Err(e) => {
@@ -26,8 +23,15 @@ pub(super) fn mpv_log_pipe() -> Option<MpvLogPipe> {
 
     let log = crate::config::usable_log_dir()?.join("mpv.log");
     crate::cache::open_private(&log, false).ok()?;
+    let log = crate::cache::open_private(&log, true).ok()?;
 
     remove_stale_pipes(&dir, STALE_PIPE_MAX_AGE);
+    log_pipe_in(&dir, log)
+}
+
+fn log_pipe_in(dir: &Path, log: std::fs::File) -> Option<MpvLogPipe> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
 
     let fifo = dir.join(format!("mpv-{}-{}.pipe", std::process::id(), nonce()));
     let _ = std::fs::remove_file(&fifo);
@@ -67,33 +71,53 @@ pub(super) fn spawn_log_reader(pipe: MpvLogPipe) -> std::sync::Arc<std::sync::at
 
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = done.clone();
-    let log = pipe.log.clone();
     std::thread::spawn(move || {
         let _done = DoneOnDrop(flag);
-        let mut out = match crate::cache::open_private(&log, true) {
-            Ok(f) => f,
-            Err(e) => {
-                warn!(path = %log.display(), error = %e, "cannot write the mpv log");
-                let _ = std::fs::remove_file(&pipe.fifo);
-                return;
+        let MpvLogPipe { fifo, log: mut out, reader: held } = pipe;
+        // `held` stays open until this returns, so mpv's own open never blocks.
+        match std::fs::File::open(&fifo) {
+            Ok(reader) => {
+                drop(held);
+                // Unlink now so a killed shmc leaves no FIFO behind.
+                let _ = std::fs::remove_file(&fifo);
+                copy_redacted(std::io::BufReader::new(reader), &mut out);
             }
-        };
-        // `pipe.reader` stays open until this returns, so mpv's own open never blocks.
-        let reader = match std::fs::File::open(&pipe.fifo) {
-            Ok(f) => f,
             Err(e) => {
-                warn!(path = %pipe.fifo.display(), error = %e, "cannot read the mpv log FIFO");
-                let _ = std::fs::remove_file(&pipe.fifo);
-                return;
+                warn!(path = %fifo.display(), error = %e, "cannot open the mpv log FIFO again");
+                let polled = Polled { pipe: held, fifo: &fifo, connected: false };
+                copy_redacted(std::io::BufReader::new(polled), &mut out);
+                let _ = std::fs::remove_file(&fifo);
             }
-        };
-        drop(pipe.reader);
-        // Unlink now so a killed shmc leaves no FIFO behind.
-        let _ = std::fs::remove_file(&pipe.fifo);
-        copy_redacted(std::io::BufReader::new(reader), &mut out);
+        }
         let _ = out.flush();
     });
     done
+}
+
+const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Reads a non-blocking FIFO, which reports its end until mpv opens it. The FIFO must stay on
+/// disk until then, or mpv writes a plain file there, token included.
+struct Polled<'a> {
+    pipe: std::fs::File,
+    fifo: &'a Path,
+    connected: bool,
+}
+
+impl Read for Polled<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            match self.pipe.read(buf) {
+                Ok(0) if !self.connected && self.fifo.exists() => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => self.connected = true,
+                other => {
+                    self.connected = true;
+                    return other;
+                }
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
 }
 
 /// mpv can log non-UTF-8 names, and a full pipe would block it.
@@ -197,6 +221,39 @@ mod tests {
         let mut source = std::io::Cursor::new(feed.clone());
         copy_redacted(std::io::BufReader::with_capacity(64, &mut source), &mut Full);
         assert_eq!(source.position(), feed.len() as u64, "the pipe must be read to EOF");
+    }
+
+    #[test]
+    fn a_pipe_that_cannot_be_opened_again_is_still_read() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: always succeeds.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("mpv.log");
+        let pipe = log_pipe_in(tmp.path(), std::fs::File::create(&log).unwrap()).unwrap();
+        let fifo = pipe.fifo.clone();
+        std::fs::set_permissions(&fifo, std::fs::Permissions::from_mode(0o200)).unwrap();
+        let done = spawn_log_reader(pipe);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        let mut mpv = std::fs::File::options().write(true).open(&fifo).expect("still a FIFO");
+        // More than a pipe holds.
+        std::thread::spawn(move || {
+            for _ in 0..10_000 {
+                writeln!(mpv, "http://x/y?X-Plex-Token=SECRET").unwrap();
+            }
+        });
+        for _ in 0..500 {
+            if done.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(text.matches("X-Plex-Token=<redacted>").count(), 10_000);
+        assert!(!text.contains("SECRET"));
     }
 
     #[test]
