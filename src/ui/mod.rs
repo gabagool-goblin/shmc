@@ -24,6 +24,10 @@ pub fn image_picker() -> Option<Picker> {
     let queried = Picker::from_query_stdio().ok();
     let window = TtyWindow::measure();
     match (queried, window) {
+        // `Picker` skips its environment hints when the terminal reports no cell size.
+        (Some(queried), Some(window)) if queried.capabilities().is_empty() => {
+            window.cell().map(picker_from_cell).or(Some(queried))
+        }
         (Some(queried), Some(window)) if !window.fits(picker_cell(&queried)) => {
             let Some(cell) = window.cell() else { return Some(queried) };
             tracing::info!(

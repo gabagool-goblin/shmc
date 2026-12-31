@@ -44,7 +44,6 @@ pub struct Section {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
-    /// The `config` block.
     pub settings: Vec<Entry>,
     pub sections: Vec<Section>,
     pub warnings: u32,
@@ -276,9 +275,9 @@ pub async fn collect(cfg: &Config, config_path: &Path, with_terminal: bool) -> R
             b.warn("image protocol not checked: the output is not a terminal");
             return b.finish();
         }
-        match ratatui_image::picker::Picker::from_query_stdio() {
-            Ok(p) => b.ok(format!("image protocol: {:?}", p.protocol_type())),
-            Err(e) => b.warn(format!("protocol query failed ({e}); album art may be unavailable")),
+        match crate::ui::image_picker() {
+            Some(p) => b.ok(format!("image protocol: {:?}", p.protocol_type())),
+            None => b.warn("no image protocol found; album art is unavailable"),
         }
     }
 

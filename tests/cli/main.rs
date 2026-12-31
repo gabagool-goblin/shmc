@@ -76,7 +76,6 @@ fn update_refuses_a_build_the_release_workflow_did_not_make() {
     assert!(stderr.contains("release workflow"), "{stderr}");
 }
 
-/// `shmc --config <home>/config.toml` with every directory of its own under `home`.
 fn shmc(home: &Path, config: &str) -> Command {
     let path = home.join("config.toml");
     std::fs::write(&path, config).unwrap();
@@ -102,7 +101,6 @@ fn shmc(home: &Path, config: &str) -> Command {
 const NOTHING_TO_START: &str = "[plex]\nserver = \"http://127.0.0.1:1\"\ntoken = \"faketoken\"\n\
      [cava]\nenabled = false\n[mpv]\npath = \"false\"\n";
 
-/// Both ends of a new terminal: the one a person types into, and the program's.
 fn terminal() -> (std::fs::File, OwnedFd) {
     let (mut master, mut slave) = (0, 0);
     // SAFETY: both pointers are valid for the call, and the null ones are allowed.
@@ -159,6 +157,53 @@ fn check_into_a_file_has_no_terminal_codes() {
 }
 
 #[test]
+fn check_names_the_protocol_of_a_terminal_that_reports_no_cell_size() {
+    use std::io::{Read, Write};
+    let home = tempfile::tempdir().unwrap();
+    let (mut typed, tty) = terminal();
+    let size = libc::winsize { ws_row: 30, ws_col: 100, ws_xpixel: 1000, ws_ypixel: 600 };
+    // SAFETY: the descriptor is open and `size` outlives the call.
+    assert_eq!(unsafe { libc::ioctl(tty.as_raw_fd(), libc::TIOCSWINSZ, &size) }, 0);
+    let mut check = shmc(home.path(), NOTHING_TO_START);
+    // The window size is read from /dev/tty, which has to be this terminal.
+    // SAFETY: both calls are allowed between fork and exec.
+    unsafe {
+        check.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = check
+        .args(["config", "--check"])
+        .env("TERM_PROGRAM", "iTerm.app")
+        .env_remove("WEZTERM_EXECUTABLE")
+        .env_remove("KONSOLE_VERSION")
+        .stdin(tty.try_clone().unwrap())
+        .stdout(tty)
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let mut report = String::new();
+    let mut buf = [0; 4096];
+    let mut answered = false;
+    while !report.contains("image protocol:") || !report.ends_with('\n') {
+        let n = typed.read(&mut buf).unwrap_or(0);
+        assert!(n > 0, "no image protocol: {report:?}");
+        report.push_str(&String::from_utf8_lossy(&buf[..n]));
+        if !answered && report.contains("\u{1b}[5n") {
+            typed.write_all(b"\x1b[0n").unwrap();
+            answered = true;
+        }
+    }
+    drop(typed);
+    child.wait().unwrap();
+    assert!(report.contains("image protocol: Iterm2"), "{report:?}");
+}
+
+#[test]
 fn check_fails_an_mpv_that_exits_with_an_error() {
     let home = tempfile::tempdir().unwrap();
     let out = shmc(home.path(), NOTHING_TO_START).args(["config", "--check"]).output().unwrap();
@@ -188,7 +233,6 @@ fn check_warns_when_other_users_can_read_the_config() {
 #[test]
 fn cache_works_without_a_directory_for_the_logs() {
     let home = tempfile::tempdir().unwrap();
-    // A file where each directory belongs, so neither can be made private.
     for parent in ["Library/Logs", "Library/Caches", "state", "cache"] {
         std::fs::create_dir_all(home.path().join(parent)).unwrap();
         std::fs::write(home.path().join(parent).join("shmc"), "").unwrap();
