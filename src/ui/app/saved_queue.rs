@@ -232,8 +232,7 @@ impl App {
         self.queue.items = queue;
         self.removed.clear();
         self.drop_visual(ListRef::Queue);
-        self.queue.filter.clear();
-        self.refilter(ListRef::Queue);
+        self.reset_queue_view();
         self.random = saved.random;
         self.shuffle_snapshot = saved.unshuffled.filter(|_| saved.random).map(|keys| {
             ShuffleSnapshot { order: keys.iter().filter_map(|k| by_key.get(k).cloned()).collect() }
@@ -254,10 +253,7 @@ impl App {
                 self.restore.seek =
                     (position > 0.0).then(|| (self.queue.items[c].rating_key.clone(), position));
             }
-            None => {
-                self.stopped = true;
-                self.queue.state.select(Some(0));
-            }
+            None => self.stopped = true,
         }
         let mut msg = format!("queue restored: {n} {}", tracks_word(n));
         if gone > 0 {

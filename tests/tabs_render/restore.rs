@@ -18,7 +18,6 @@ pub(super) fn saved(tracks: &[usize], current: Option<usize>, position: f64) -> 
     }
 }
 
-/// Asks for `saved` and answers with tracks `found`; returns what mpv was sent.
 fn restore(
     app: &mut App,
     plex: &mut tokio::sync::mpsc::UnboundedReceiver<PlexCmd>,
@@ -60,6 +59,20 @@ async fn restored_queue_comes_back_paused_where_it_was() {
         .iter()
         .any(|c| matches!(c, MpvCmd::SetLoop { property: "loop-playlist", on: true })));
     assert!(matches!(sent.last(), Some(MpvCmd::SeekAbs(p)) if *p == 42.0), "{sent:?}");
+}
+
+#[tokio::test]
+async fn a_restore_keeps_the_filter_being_typed() {
+    for current in [Some(0), None] {
+        let (mut app, mut plex) = new_app_with_plex().await;
+        app.tab = Tab::Queue;
+        app.handle_msg(key('/'));
+        app.handle_msg(key('3'));
+        restore(&mut app, &mut plex, saved(&[1, 2, 3], current, 0.0), &[1, 2, 3]);
+        assert!(app.queue.filter.typing);
+        assert_eq!(app.queue.filter.indices, [2]);
+        assert_eq!(app.queue.state.selected(), Some(0));
+    }
 }
 
 #[tokio::test]
