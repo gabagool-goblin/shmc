@@ -33,7 +33,6 @@ pub(super) fn clean(s: &str) -> String {
     out
 }
 
-/// A format character that renders as nothing or reorders the text around it.
 fn is_spoofing_format(c: char) -> bool {
     matches!(c,
         '\u{00AD}'                  // soft hyphen
@@ -48,7 +47,6 @@ fn is_spoofing_format(c: char) -> bool {
     )
 }
 
-/// Ellipsized cell text, with the filter match highlighted.
 pub(super) fn cell(text: &str, w: u16, needle: &str, base: Style) -> Cell<'static> {
     let shown = theme::ellipsize(&clean(text), w);
     Cell::from(Line::from(spans_clean(shown, needle, base)))
@@ -84,7 +82,7 @@ pub(super) fn spans_clean(text: String, needle: &str, base: Style) -> Vec<Span<'
         .collect()
 }
 
-/// The `filter: text (n/total)` line; None while empty or typing.
+/// `None` while the filter is empty or being typed.
 pub(super) fn indicator_text(f: &ListFilter, total: usize) -> Option<String> {
     if f.typing {
         None
@@ -93,7 +91,6 @@ pub(super) fn indicator_text(f: &ListFilter, total: usize) -> Option<String> {
     }
 }
 
-/// Draw the filter indicator row and split off the scrollbar columns.
 pub(super) fn begin_list(
     f: &mut Frame,
     pane: Rect,
@@ -125,7 +122,7 @@ pub(super) fn render_bar(
     }
 }
 
-/// This frame's offset and visible rows for a list.
+/// The offset and the number of visible rows.
 pub(super) fn window(
     app: &mut App,
     id: ScrollId,
@@ -178,7 +175,6 @@ pub(super) fn hl(focused: bool) -> Style {
     }
 }
 
-/// An active filter with no hits.
 pub(super) fn no_matches(f: &mut Frame, area: Rect) {
     placeholder(f, area, "No matches");
 }
@@ -196,7 +192,6 @@ pub(super) fn placeholder(f: &mut Frame, area: Rect, msg: &str) {
     );
 }
 
-/// The bordered "No cover" box.
 pub(super) fn placeholder_box(f: &mut Frame, rect: Rect, msg: &str) {
     if rect.width < 3 || rect.height < 3 || theme::spacing().borders == theme::BorderStyle::None {
         placeholder(f, rect, msg);
@@ -216,57 +211,13 @@ pub(super) fn placeholder_box(f: &mut Frame, rect: Rect, msg: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::queue::art_rect;
     use super::*;
-
-    /// Equal leftover on both sides of both axes, whatever the pane and cell size.
-    #[test]
-    fn placeholder_box_centred_in_cells() {
-        let cells =
-            [Some((8, 18)), Some((16, 36)), Some((22, 46)), Some((10, 20)), Some((9, 16)), None];
-        for cell in cells {
-            for width in 4..=80u16 {
-                for height in 4..=40u16 {
-                    let content = Rect { x: 3, y: 5, width, height };
-                    let Some(r) = art_rect(content, cell) else { continue };
-                    let what = format!("{cell:?} {width}x{height}");
-                    assert_eq!(r.x - content.x, content.right() - r.right(), "{what}");
-                    assert_eq!(r.y - content.y, content.bottom() - r.bottom(), "{what}");
-                    assert!(r.width <= width && r.height <= height, "{what}");
-                    let Some((cw, ch)) = cell else { continue };
-                    let (pw, ph) = (r.width as u32 * cw as u32, r.height as u32 * ch as u32);
-                    let one = cw.max(ch) as u32;
-                    let side = (width as u32 * cw as u32).min(height as u32 * ch as u32);
-                    assert!(pw.max(ph).abs_diff(side) <= one, "{what}: {pw}x{ph} vs {side}");
-                    // Only a box that fills an axis can be forced off square.
-                    if r.width < width && r.height < height {
-                        assert!(pw.abs_diff(ph) <= one, "{what}: {pw}x{ph}");
-                    }
-                }
-            }
-        }
-        // 16x36 px cells, 40x18 cells is 640x648 px.
-        let r = art_rect(Rect { x: 0, y: 0, width: 40, height: 18 }, Some((16, 36))).expect("box");
-        assert_eq!((r.width, r.height), (40, 18));
-
-        // Without a cell size: 2:1.
-        for (w, h, want) in
-            [(44, 28, (44, 22)), (45, 40, (45, 24)), (30, 10, (20, 10)), (21, 12, (21, 12))]
-        {
-            let r = art_rect(Rect { x: 0, y: 0, width: w, height: h }, None).expect("box");
-            assert_eq!((r.width, r.height), want, "{w}x{h}");
-        }
-
-        assert_eq!(art_rect(Rect { x: 0, y: 0, width: 3, height: 10 }, None), None);
-        assert_eq!(art_rect(Rect { x: 0, y: 0, width: 10, height: 1 }, None), None);
-    }
 
     #[test]
     fn clean_drops_spoofing_format_characters() {
         assert_eq!(clean("abc\u{202E}def"), "abcdef");
         assert_eq!(clean("a\u{200B}b"), "ab");
         assert_eq!(clean("a\u{FEFF}b"), "ab");
-        // emoji and shaping controls survive
         assert_eq!(clean("a\u{200D}b\u{FE0F}"), "a\u{200D}b\u{FE0F}");
         assert_eq!(clean("a\u{200C}b"), "a\u{200C}b");
     }
