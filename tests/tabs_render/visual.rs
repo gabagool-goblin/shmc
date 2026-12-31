@@ -49,7 +49,6 @@ async fn visual_range_under_filter_removes_visible_rows() {
     app.current = Some(0);
     app.queue.state.select(Some(0));
     app.stopped = false;
-    // matches: t2, t20..=t29
     filter_queue(&mut app, "Starfall! 2");
 
     keys(&mut app, "vj");
@@ -83,7 +82,6 @@ async fn visual_mode_lifetime() {
     app.add_tracks(vec![track(9)], Confirm::Track { title: "Starfall! 9".into() });
     assert_eq!(app.visual.map(|v| v.anchor), Some(3), "an append keeps visual mode");
 
-    // the finished entry above the anchor shifts it down by one
     app.consume = true;
     app.current = Some(1);
     app.handle_msg(end_file_eof());
@@ -148,7 +146,6 @@ async fn browser_visual_range_adds_in_order() {
     let mut app = new_app().await;
     on_browser_tracks(&mut app, 30);
     app.queue.items = vec![track(100)];
-    // matches: t2, t20..=t29
     filter_browser_tracks(&mut app, "Starfall! 2");
 
     keys(&mut app, "vjj");
@@ -415,4 +412,47 @@ async fn consuming_a_selected_track_leaves_the_rest_selected() {
     keys(&mut app, "v");
     app.handle_msg(end_file_eof());
     assert!(app.visual.is_none(), "nothing is left to select");
+}
+
+#[tokio::test]
+async fn an_insert_leaves_the_queue_cursor_and_selection_on_their_tracks() {
+    let insert = |app: &mut App| {
+        app.play_next_tracks((20..22).map(track).collect(), Confirm::Track { title: "x".into() });
+    };
+    let cases = [
+        (0, 3, "vj", vec!["t0", "t20", "t21", "t1", "t2", "t5"]),
+        (0, 4, "vk", vec!["t0", "t20", "t21", "t1", "t2", "t5"]),
+        (4, 1, "vj", vec!["t0", "t3", "t4", "t20", "t21", "t5"]),
+        (0, 3, "", vec!["t0", "t20", "t21", "t1", "t2", "t4", "t5"]),
+        (2, 1, "vjj", vec!["t0", "t1", "t2", "t20", "t21", "t4", "t5"]),
+    ];
+    for (playing, cursor, select, left) in cases {
+        let mut app = new_app().await;
+        playing_queue(&mut app, playing, cursor);
+        keys(&mut app, select);
+        insert(&mut app);
+        keys(&mut app, "d");
+        assert_eq!(queue_keys(&app), left, "{select:?} from {cursor}, playing {playing}");
+    }
+
+    let mut app = new_app().await;
+    playing_queue(&mut app, 0, 0);
+    filter_queue(&mut app, "Starfall! 4");
+    app.queue.state.select(Some(0));
+    keys(&mut app, "v");
+    insert(&mut app);
+    keys(&mut app, "d");
+    assert_eq!(queue_keys(&app), ["t0", "t20", "t21", "t1", "t2", "t3", "t5"]);
+
+    drop(app);
+    let mut app = new_app().await;
+    playing_queue(&mut app, 2, 0);
+    app.queue.items[1].title = "Tides".into();
+    app.queue.items[4].title = "Tides".into();
+    filter_queue(&mut app, "Tides");
+    app.queue.state.select(Some(0));
+    keys(&mut app, "vj");
+    insert(&mut app);
+    keys(&mut app, "d");
+    assert_eq!(queue_keys(&app), ["t0", "t2", "t20", "t21", "t3", "t5"], "hidden tracks inside");
 }
