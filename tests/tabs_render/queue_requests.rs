@@ -223,6 +223,18 @@ async fn streamed_playlist_plays_at_once_and_grows() {
 }
 
 #[tokio::test]
+async fn a_playlist_load_leaves_an_error_on_screen() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    let (seq, _) = start_load(&mut app, &mut plex);
+    land_head(&mut app, seq);
+    app.handle_msg(page(seq, 200..230, false));
+    app.transient_err("boom".into());
+    app.handle_msg(page(seq, 230..260, false));
+    app.handle_msg(page(seq, 260..290, true));
+    assert_eq!(app.status, "boom");
+}
+
+#[tokio::test]
 async fn superseded_load_ignores_late_pages() {
     for how in ["replace", "D", ":clear"] {
         let (mut app, mut plex) = new_app_with_plex().await;
