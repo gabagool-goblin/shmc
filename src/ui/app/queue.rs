@@ -165,12 +165,22 @@ impl App {
         l.loaded += tracks.len();
         l.total = l.total.max(l.loaded);
         let progress = l.progress();
+        let on_screen = l.status_epoch == self.status_epoch;
         self.append_playable(tracks);
         if last {
             self.playlist_load = None;
-            self.dismiss_status();
-        } else {
-            self.transient(format!("loading playlist {progress}"));
+            if on_screen {
+                self.dismiss_status();
+            }
+        } else if self.status.is_empty() || !self.status_error {
+            self.loading_message(format!("loading playlist {progress}"));
+        }
+    }
+
+    fn loading_message(&mut self, msg: String) {
+        self.transient(msg);
+        if let Some(l) = &mut self.playlist_load {
+            l.status_epoch = self.status_epoch;
         }
     }
 
@@ -200,7 +210,7 @@ impl App {
         } else {
             "playlist still loading".into()
         };
-        self.transient(msg);
+        self.loading_message(msg);
         true
     }
 

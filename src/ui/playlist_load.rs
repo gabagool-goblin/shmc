@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
-/// The app's side of a playlist that is still arriving.
 #[derive(Debug)]
 pub struct PlaylistLoad {
     /// The request's seq; every page message carries it.
@@ -23,11 +22,20 @@ pub struct PlaylistLoad {
     pub landed: bool,
     pub loaded: usize,
     pub total: usize,
+    /// The status epoch of its last message.
+    pub status_epoch: u64,
 }
 
 impl PlaylistLoad {
     pub fn new(id: u64) -> Self {
-        Self { id, cancel: Arc::new(AtomicBool::new(false)), landed: false, loaded: 0, total: 0 }
+        Self {
+            id,
+            cancel: Arc::new(AtomicBool::new(false)),
+            landed: false,
+            loaded: 0,
+            total: 0,
+            status_epoch: 0,
+        }
     }
 
     /// `6,000 / 24,627`
@@ -36,7 +44,6 @@ impl PlaylistLoad {
     }
 }
 
-/// 24627 -> "24,627"
 pub fn group(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
@@ -209,7 +216,6 @@ mod tests {
     use std::sync::Mutex;
     use tokio::sync::mpsc::unbounded_channel;
 
-    /// `n` entries; honours paging and reports totalSize.
     async fn server(n: usize) -> (PlexClient, Arc<Mutex<Vec<String>>>) {
         let (base, log) = serve_pages(move |start, size, _| {
             let s = start.min(n);
@@ -320,7 +326,6 @@ mod tests {
         let (client, _) = server(5237).await;
         let (req, _) = request(true, Some("300"));
         let msgs = run_all(client, req).await;
-        // found in the second page (200..2700)
         let QueueOutcome::Streaming { tracks, total, .. } = reply_of(&msgs[0]) else { panic!() };
         assert_eq!((tracks[0].rating_key.as_str(), tracks.len()), ("k300", 2400));
         assert_eq!(*total, 5237 - 300);
