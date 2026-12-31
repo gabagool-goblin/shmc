@@ -1,6 +1,7 @@
 //! Layout: a box per region; the progress row also holds the status, filter and `:` line.
 
 mod bottom;
+mod cover;
 mod header;
 mod playlist_picker;
 mod queue;
@@ -34,7 +35,6 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         app.art.hold_until = None;
         app.art.away = true;
     } else if app.art.away {
-        // The cover follows after a dwell so the screen is not held behind it.
         app.art.away = false;
         app.hold_art();
     }
@@ -169,7 +169,6 @@ pub(crate) fn draw_rule(f: &mut Frame, area: Rect) {
     );
 }
 
-/// A frame for `style`: boxes (optionally titled) or none.
 fn block_for(style: theme::BorderStyle, title: Option<Line<'static>>) -> Block<'static> {
     let block = match style {
         theme::BorderStyle::Box => Block::bordered(),
@@ -184,7 +183,7 @@ fn block_for(style: theme::BorderStyle, title: Option<Line<'static>>) -> Block<'
     }
 }
 
-/// Draws the block chrome of `style` and returns the area for its content.
+/// Returns the area for the content.
 pub(crate) fn draw_block_as(
     f: &mut Frame,
     area: Rect,
@@ -197,7 +196,6 @@ pub(crate) fn draw_block_as(
     inner
 }
 
-/// [`draw_block_as`] in the player's border style.
 pub(crate) fn draw_block(f: &mut Frame, area: Rect) -> Rect {
     draw_block_as(f, area, theme::spacing().borders, None)
 }
@@ -212,7 +210,6 @@ fn draw_divider(f: &mut Frame, area: Rect, sides: Borders) -> Rect {
     inner
 }
 
-/// `theme.inset` columns of padding inside a box, unless that leaves no column.
 pub(crate) fn inset_h(r: Rect) -> Rect {
     let inset = theme::spacing().inset;
     if r.width > inset * 2 {
@@ -222,7 +219,6 @@ pub(crate) fn inset_h(r: Rect) -> Rect {
     }
 }
 
-/// A full-height vertical divider at column `x`.
 pub(crate) fn draw_vdivider(f: &mut Frame, x: u16, area: Rect) {
     if area.height == 0 || theme::spacing().borders == theme::BorderStyle::None {
         return;
