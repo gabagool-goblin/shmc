@@ -4,11 +4,16 @@ use crate::ui::app::App;
 use crate::ui::{picker_cell, theme};
 use image::DynamicImage;
 use ratatui::buffer::CellDiffOption;
-use ratatui::layout::Rect;
+use ratatui::layout::{Rect, Size};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph};
 use ratatui::Frame;
+use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::protocol::kitty::Kitty;
+use ratatui_image::protocol::Protocol;
+use ratatui_image::{Image, Resize};
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::Instant;
 
 /// Top separator + title + artist + album.
@@ -58,13 +63,14 @@ fn draw_art_image(f: &mut Frame, app: &mut App, content: Rect) {
 
     let playing = app.current_track().is_some();
     let covered = playing && app.art.img.is_some() && app.picker.is_some();
+    let scaled_up = app.picker.as_ref().is_some_and(|p| p.protocol_type() == ProtocolType::Kitty);
     let placement = match (covered, app.art.img.as_ref(), app.picker.as_ref()) {
         (true, Some(img), Some(picker)) => cover_placement(
             (img.width(), img.height()),
             content,
             picker_cell(picker),
             app.ui.art_pad_px,
-            app.art_max_px,
+            if scaled_up { [0, 0] } else { app.art_max_px },
         ),
         _ => None,
     };
@@ -106,28 +112,38 @@ fn draw_art_image(f: &mut Frame, app: &mut App, content: Rect) {
     }
 
     if app.art.protocol.is_none() || app.art.prepared_rect != Some(rect) {
-        let img = app.art.img.clone();
-        let canvas = match (app.picker.as_ref(), img, placement.as_ref()) {
+        app.art.protocol = match (app.picker.as_ref(), app.art.img.as_ref(), placement) {
             (Some(picker), Some(img), Some(placement)) => {
-                let canvas =
-                    cover_canvas(img.as_ref(), placement, picker_cell(picker), art_padding_fill());
-                Some(picker.new_resize_protocol(canvas))
+                let placement =
+                    if scaled_up { placement.capped(app.art_max_px) } else { placement };
+                encode(picker, cover_canvas(img, &placement, art_padding_fill()), rect.into())
             }
             _ => None,
         };
-        app.art.prepared_rect = canvas.as_ref().map(|_| rect);
-        app.art.protocol = canvas;
+        app.art.prepared_rect = app.art.protocol.as_ref().map(|_| rect);
+        if covered && app.art.protocol.is_none() {
+            app.art.img = None;
+        }
     }
-    if let Some(prot) = app.art.protocol.as_mut() {
-        let widget =
-            ratatui_image::StatefulImage::default().resize(ratatui_image::Resize::Scale(None));
-        f.render_stateful_widget(widget, rect, prot);
+    if let Some(protocol) = app.art.protocol.as_ref() {
+        f.render_widget(Image::new(protocol), rect);
         app.art.shown_rect = Some(rect);
         app.art.emitted = true;
     } else {
         placeholder_box(f, rect, "No cover");
         app.art.shown_rect = None;
     }
+}
+
+/// `canvas` can be smaller than `cells` only with Kitty, which scales it up.
+fn encode(picker: &Picker, canvas: DynamicImage, cells: Size) -> Option<Protocol> {
+    let encoded = if picker.protocol_type() == ProtocolType::Kitty {
+        let id = RandomState::new().build_hasher().finish() as u32;
+        Kitty::new(canvas, cells, id, picker.tmux_detected(), false, false).map(Protocol::Kitty)
+    } else {
+        picker.new_protocol(canvas, cells, Resize::Fit(None))
+    };
+    encoded.inspect_err(|e| tracing::warn!("cannot encode the cover: {e}")).ok()
 }
 
 fn draw_art_meta(f: &mut Frame, app: &App, area: Rect) -> bool {
@@ -181,6 +197,24 @@ struct CoverPlacement {
     rect: Rect,
     offset: (u32, u32),
     size: (u32, u32),
+    /// The pixels of `rect`.
+    canvas: (u32, u32),
+}
+
+impl CoverPlacement {
+    /// The same cells in fewer pixels, with the cover within `max_px`. One factor for both axes:
+    /// Kitty keeps the aspect ratio of an image it scales.
+    fn capped(self, max_px: [u32; 2]) -> Self {
+        let ratio = |cap: u32, side: u32| if cap == 0 { 1.0 } else { cap as f64 / side as f64 };
+        let scale = ratio(max_px[0], self.size.0).min(ratio(max_px[1], self.size.1)).min(1.0);
+        let px = |v: u32| (v as f64 * scale).round() as u32;
+        Self {
+            rect: self.rect,
+            offset: (px(self.offset.0), px(self.offset.1)),
+            size: (px(self.size.0).max(1), px(self.size.1).max(1)),
+            canvas: (px(self.canvas.0).max(1), px(self.canvas.1).max(1)),
+        }
+    }
 }
 
 /// The cover fitted and centred in `area` to the pixel, `pad_px` on the limiting axis.
@@ -220,18 +254,16 @@ fn cover_placement(
         ),
         offset: (x - col0 * cell_w, y - row0 * cell_h),
         size: (w, h),
+        canvas: ((col1 - col0) * cell_w, (row1 - row0) * cell_h),
     })
 }
 
-/// The cells of `placement` with the cover at its offset; `Resize::Scale` fills them exactly.
 fn cover_canvas(
     img: &DynamicImage,
     placement: &CoverPlacement,
-    cell: (u16, u16),
     fill: image::Rgba<u8>,
 ) -> DynamicImage {
-    let (cw, ch) =
-        (placement.rect.width as u32 * cell.0 as u32, placement.rect.height as u32 * cell.1 as u32);
+    let (cw, ch) = placement.canvas;
     let (w, h) = placement.size;
     let cover = img.resize_exact(w, h, image::imageops::FilterType::Triangle).to_rgba8();
     let mut canvas = image::RgbaImage::from_pixel(cw, ch, fill);
@@ -351,7 +383,7 @@ mod tests {
         let img =
             DynamicImage::ImageRgb8(image::RgbImage::from_pixel(iw, ih, image::Rgb([9, 9, 9])));
         let placement = cover_placement((iw, ih), area, cell, pad, cap).expect("placement");
-        let canvas = cover_canvas(&img, &placement, cell, image::Rgba([0, 0, 0, 0]));
+        let canvas = cover_canvas(&img, &placement, image::Rgba([0, 0, 0, 0]));
         (placement, canvas)
     }
 
@@ -418,6 +450,41 @@ mod tests {
     }
 
     #[test]
+    fn a_capped_cover_keeps_its_place() {
+        for cell in [(8u16, 18u16), (17, 35), (22, 46)] {
+            for (width, height) in [(66u16, 40u16), (30, 25), (90, 21)] {
+                for (iw, ih) in [(900u32, 900u32), (1200, 700), (700, 1200)] {
+                    for cap in [[300u32, 300u32], [150, 0], [0, 200]] {
+                        let tag =
+                            format!("cell {cell:?} pane {width}x{height} {iw}x{ih} cap {cap:?}");
+                        let area = Rect::new(3, 2, width, height);
+                        let place =
+                            || cover_placement((iw, ih), area, cell, 1, [0, 0]).expect("placement");
+                        let (full, capped) = (place(), place().capped(cap));
+                        assert_eq!(capped.rect, full.rect, "{tag}");
+                        for (cap, side) in [(cap[0], capped.size.0), (cap[1], capped.size.1)] {
+                            assert!(cap == 0 || side <= cap, "{side} over the cap: {tag}");
+                        }
+                        let (cw, ch) = (capped.canvas.0 as f64, capped.canvas.1 as f64);
+                        let (fw, fh) = (full.canvas.0 as f64, full.canvas.1 as f64);
+                        let fit = (fw / cw).min(fh / ch);
+                        let (left, top) = ((fw - cw * fit) / 2.0, (fh - ch * fit) / 2.0);
+                        for (got, want) in [
+                            (left + capped.offset.0 as f64 * fit, full.offset.0),
+                            (top + capped.offset.1 as f64 * fit, full.offset.1),
+                            (capped.size.0 as f64 * fit, full.size.0),
+                            (capped.size.1 as f64 * fit, full.size.1),
+                        ] {
+                            let off = (got - want as f64).abs();
+                            assert!(off <= 1.5 * fit, "{got} for {want}: {tag}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn cover_canvas_is_only_the_cells_the_cover_touches() {
         let cell = (19u16, 42u16);
         for (width, height) in [(66u16, 71u16), (30, 12), (21, 40)] {
@@ -454,7 +521,7 @@ mod tests {
         let area = Rect::new(0, 0, 10, 10);
         let canvas = |fill| {
             let placement = cover_placement((100, 50), area, (8, 16), 1, [0, 0]).unwrap();
-            cover_canvas(&img, &placement, (8, 16), fill).to_rgba8()
+            cover_canvas(&img, &placement, fill).to_rgba8()
         };
         assert_eq!(canvas(art_padding_fill()).get_pixel(0, 0).0[3], 0);
         let mut palette = theme::theme();

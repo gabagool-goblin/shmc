@@ -150,6 +150,8 @@ shmc starts mpv with `--no-config`, so your `mpv.conf` and scripts aren't loaded
 
 With `album_art.backend = "auto"`, shmc tries Kitty, iTerm2, Sixel and half-block graphics, in that order.
 
+A lower `album_art.max_size_px` makes large covers draw faster. With Kitty graphics the terminal scales the cover back up, so it keeps its size but is less sharp; with the other protocols it is drawn smaller.
+
 Set `backend = "none"` or `art_pct = 0` to hide album art and give the Queue more space. Set `cava.enabled = false` or `visualizer_pct = 0` to hide the visualizer.
 
 The cover also appears in the desktop's media controls: Now Playing in Control Center on macOS, MPRIS on Linux. This needs album art to be on and `album_art.cache_mb` above 0.

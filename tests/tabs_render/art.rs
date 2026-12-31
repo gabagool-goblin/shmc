@@ -76,7 +76,6 @@ async fn new_cover_is_immediate_and_resize_holds() {
 
 const AL1_THUMB: &str = "/library/metadata/al1/thumb";
 
-/// Tracks 0-1 share an album, 2 has another, 3 has no cover path; 0 plays with its cover.
 async fn app_showing_album_cover(
 ) -> (TestApp, Terminal<TestBackend>, tokio::sync::mpsc::UnboundedReceiver<PlexCmd>) {
     let (mut app, mut plex) = new_app_with_plex().await;
@@ -104,6 +103,33 @@ fn thumb_requests(plex: &mut tokio::sync::mpsc::UnboundedReceiver<PlexCmd>) -> V
         }
     }
     paths
+}
+
+async fn kitty_cover(max_px: [u32; 2]) -> (ratatui::layout::Rect, (u32, u32)) {
+    let (mut app, mut terminal, _plex) = app_showing_album_cover().await;
+    let picker = app.picker.as_mut().unwrap();
+    picker.set_protocol_type(ratatui_image::picker::ProtocolType::Kitty);
+    app.art_max_px = max_px;
+    app.art.protocol = None;
+    app.art.shown_rect = None;
+    terminal.draw(|f| views::draw(f, &mut app)).unwrap();
+    let rect = app.art.shown_rect.expect("cover was not painted");
+    let sent = terminal.backend().buffer()[(rect.x, rect.y)].symbol().to_string();
+    let field = |name: &str| -> u32 {
+        let at = sent.find(name).unwrap_or_else(|| panic!("no {name} in the transmission"));
+        sent[at + name.len()..].split(',').next().unwrap().parse().unwrap()
+    };
+    assert_eq!((field(",c="), field(",r=")), (rect.width.into(), rect.height.into()));
+    (rect, (field(",s="), field(",v=")))
+}
+
+#[tokio::test]
+async fn kitty_shows_a_capped_cover_at_full_size() {
+    let (rect, full) = kitty_cover([0, 0]).await;
+    assert_eq!(full, (u32::from(rect.width) * 10, u32::from(rect.height) * 20));
+    let (capped_rect, capped) = kitty_cover([(full.0 - 2) / 2, 0]).await;
+    assert_eq!(capped_rect, rect);
+    assert_eq!(capped, (full.0 / 2, full.1 / 2));
 }
 
 #[tokio::test]
@@ -261,7 +287,6 @@ async fn cover_box_fills_height_limited_pane() {
     assert!(checked > 0, "no frame had a cover box to measure");
 }
 
-/// Track 0 playing with a thumb, art not loaded; mpv commands go to the receiver.
 async fn app_awaiting_cover() -> (TestApp, tokio::sync::mpsc::UnboundedReceiver<mpv::MpvCmd>) {
     let (mut app, _plex) = new_app_with_plex().await;
     app.tab = Tab::Queue;
