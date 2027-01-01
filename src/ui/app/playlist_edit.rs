@@ -17,7 +17,7 @@ pub(super) const BUSY: &str = "a playlist change is still running";
 #[derive(Default)]
 pub(super) struct PlaylistEditor {
     pub(super) picker: Option<Picker>,
-    question: Option<Question>,
+    pub(super) question: Option<Question>,
     pub(super) busy: bool,
     pub(super) undo: Option<Undo>,
     pub(super) removing: Option<Removing>,
@@ -65,8 +65,8 @@ impl AddKind {
     }
 }
 
-struct Question {
-    ask: Ask,
+pub(super) struct Question {
+    pub(super) ask: Ask,
     armed_at: Instant,
 }
 

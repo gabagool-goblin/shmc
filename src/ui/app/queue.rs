@@ -746,7 +746,10 @@ impl App {
             .keymap
             .first_key(KeyCtx::Queue, &Act::ClearQueue)
             .unwrap_or_else(|| ":clear".into());
-        let size = track_count(self.queue.items.len());
+        let size = match self.queue.items.len() {
+            0 => "now empty".into(),
+            n => track_count(n),
+        };
         format!(
             "clear the queue ({size})? press y, or {key} again after 2 seconds · any other key cancels"
         )

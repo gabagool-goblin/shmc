@@ -45,6 +45,13 @@ impl App {
         });
     }
 
+    fn question_text(&mut self) -> Option<String> {
+        if self.pending_clear.is_some() {
+            return Some(self.clear_question());
+        }
+        self.open_delete_question()
+    }
+
     /// After each message: puts back a question that another text replaced. An error keeps
     /// the line for its own time first.
     pub(super) fn keep_question(&mut self) {
@@ -70,7 +77,7 @@ impl App {
             return;
         }
         let old = q.text.clone();
-        let text = if self.pending_clear.is_some() { self.clear_question() } else { old.clone() };
+        let text = self.question_text().unwrap_or_else(|| old.clone());
         if !free && !covered && text == old {
             return;
         }
