@@ -142,7 +142,7 @@ impl App {
                 let stars = c.to_digit(10).unwrap_or(0) as u8;
                 self.send_rating(pending.key, pending.title, (stars > 0).then_some(stars * 2));
             }
-            _ => self.transient("cancelled".into()),
+            _ => self.question_cancelled(),
         }
         true
     }
@@ -209,7 +209,6 @@ impl App {
         self.rating_answered(&key, None);
     }
 
-    /// The server confirmed a write.
     pub(super) fn rating_saved(&mut self, rating_key: String, rating: Option<u8>, title: String) {
         self.rating_answered(&rating_key, Some(rating));
         if self.rating_writes.reading.contains_key(&rating_key) {

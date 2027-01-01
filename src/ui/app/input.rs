@@ -151,7 +151,7 @@ impl App {
                         pending.count,
                     );
                 }
-                _ => self.transient("cancelled".into()),
+                _ => self.question_cancelled(),
             }
             return;
         }
@@ -174,7 +174,7 @@ impl App {
                     self.supersede_queue();
                     self.clear_queue();
                 }
-                _ => self.transient("cancelled".into()),
+                _ => self.question_cancelled(),
             }
             return;
         }

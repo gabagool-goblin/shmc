@@ -441,3 +441,12 @@ async fn a_failed_rating_still_sends_the_next_one() {
     assert!(app.status_error, "{}", app.status);
     assert_eq!(rates(&mut plex), [("t1".to_string(), Some(10))]);
 }
+
+#[tokio::test]
+async fn a_message_under_the_question_shows_after_a_rating() {
+    let (mut app, _plex) = playing(RatingStyle::Five).await;
+    keys(&mut app, "r");
+    app.handle_msg(rated("t2", 6));
+    keys(&mut app, "4");
+    assert!(app.status.starts_with("rated x"), "{}", app.status);
+}

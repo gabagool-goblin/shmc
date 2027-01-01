@@ -250,6 +250,17 @@ async fn progress_shows_while_the_build_is_pending_only() {
     assert_eq!(app.status, "finding similar tracks…");
 }
 
+#[tokio::test]
+async fn progress_under_a_question_is_not_shown_later() {
+    let (mut app, _plex) = on_queue().await;
+    two_stops(&mut app);
+    app.handle_msg(key('W'));
+    app.handle_msg(key('D'));
+    app.handle_msg(Msg::AdventureProgress { key: "t2,t5".into(), leg: 2, legs: 3 });
+    app.handle_msg(key('n'));
+    assert_eq!(app.status, "cancelled");
+}
+
 fn stops_line(app: &mut App, w: u16) -> String {
     let text = render(app, w, 30);
     text.lines().find(|l| l.contains("Sonic Adventure:")).unwrap_or_default().to_string()

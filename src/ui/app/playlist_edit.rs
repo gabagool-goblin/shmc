@@ -347,7 +347,7 @@ impl App {
                 self.playlist_edit.adding = Some(PendingAdd { epoch, target });
             }
             (KeyCode::Char('y' | 'Y'), Ask::Delete { id, name }) => self.send_delete(id, name),
-            _ => self.transient("cancelled".into()),
+            _ => self.question_cancelled(),
         }
         true
     }

@@ -19,6 +19,7 @@ All notable changes to shmc are documented here. The format follows
 - The message that the queue has stopped following the playing track stays for its 2 seconds while you keep moving the cursor; the second key press used to clear it.
 - The Queue keeps following when you move the cursor with nothing playing, or press `J` or `K` while they are disabled. Filtering now says that following has stopped.
 - A question, such as the one before the queue is cleared, stays on the screen until it is answered or times out, and comes back after an error. A playlist that arrived could hide it, and `y` then cleared the new queue.
+- The latest message that arrives while a question is on the screen shows after the question, unless your answer has a message of its own; it used to be lost.
 - The progress of a loading playlist no longer replaces an error or another message on the screen.
 - Playing a long playlist announces its full track count; for 201 to 2,700 tracks it used to say 200.
 - Messages about the queue say "1 track" for one track, and write long counts as 5,000.

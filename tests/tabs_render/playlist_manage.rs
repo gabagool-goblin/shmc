@@ -76,7 +76,7 @@ async fn another_message_does_not_hide_the_delete_question() {
     }));
     assert_eq!(app.status, question);
     app.handle_msg(key('n'));
-    assert_eq!(app.status, "cancelled");
+    assert_eq!(app.status, "cancelled · saved 2 tracks to \"Late\"");
     assert!(edits(&mut plex).is_empty());
 }
 
