@@ -322,7 +322,7 @@ impl App {
         self.pending_playlist = None;
         self.pending_clear = None;
         self.playlist_edit.question = Some(Question { ask, armed_at: Instant::now() });
-        self.transient_secs(question, self.confirm_timeout_secs, false);
+        self.show_question(question);
     }
 
     pub(super) fn answer_playlist_question(&mut self, key: KeyCode) -> bool {

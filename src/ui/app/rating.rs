@@ -47,7 +47,6 @@ impl App {
         }
     }
 
-    /// The rating shown after a list row's title.
     pub(crate) fn rating_text(&self, key: &str, own: Option<u8>) -> Option<String> {
         rating_short(self.ui.rating_style, self.rating_for(key, own)?, self.ui.icons_ascii)
     }
@@ -56,7 +55,6 @@ impl App {
         self.rating_of(self.current_track()?)
     }
 
-    /// The header's rating glyphs for the playing track.
     pub(crate) fn rating_label(&self) -> Option<String> {
         rating_glyphs(self.ui.rating_style, self.playing_rating()?, self.ui.icons_ascii)
     }
@@ -128,7 +126,7 @@ impl App {
         let question = format!("rate {title} ({shown}): 1 to 5 · 0 clears · any other key cancels");
         self.pending_playlist = None;
         self.pending_rating = Some(PendingRating { key, title, armed_at: Instant::now() });
-        self.transient_secs(question, self.confirm_timeout_secs, false);
+        self.show_question(question);
     }
 
     /// `0` to `5` answer, anything else cancels; a lapsed question lets the key through.

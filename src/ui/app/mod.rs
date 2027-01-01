@@ -35,6 +35,7 @@ mod playlist_move;
 mod playlist_picker;
 mod playlist_remove;
 mod plex_worker;
+mod question;
 mod queue;
 mod radio;
 mod rating;
@@ -458,6 +459,7 @@ pub struct App {
     pub status: String,
     pub status_error: bool,
     status_epoch: u64,
+    question_line: Option<question::QuestionLine>,
     update_notice: Option<update_notice::UpdateNotice>,
     pending_goto: Option<PendingGoto>,
     pending_g: bool,
@@ -569,6 +571,7 @@ impl App {
             status: String::new(),
             status_error: false,
             status_epoch: 0,
+            question_line: None,
             update_notice: None,
             pending_goto: None,
             pending_g: false,

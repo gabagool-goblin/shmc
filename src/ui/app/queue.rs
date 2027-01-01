@@ -730,18 +730,18 @@ impl App {
         self.pending_playlist = None;
         let now = Instant::now();
         self.pending_clear = Some(PendingClear { asked_at: now, key_at: now });
+        self.show_question(self.clear_question());
+    }
+
+    pub(super) fn clear_question(&self) -> String {
         let key = self
             .keymap
             .first_key(KeyCtx::Queue, &Act::ClearQueue)
             .unwrap_or_else(|| ":clear".into());
-        self.transient_secs(
-            format!(
-                "clear the queue ({} tracks)? press y, or {key} again after 2 seconds · any other key cancels",
-                self.queue.items.len()
-            ),
-            self.confirm_timeout_secs,
-            false,
-        );
+        format!(
+            "clear the queue ({} tracks)? press y, or {key} again after 2 seconds · any other key cancels",
+            self.queue.items.len()
+        )
     }
 
     pub fn clear_queue(&mut self) {

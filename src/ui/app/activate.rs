@@ -111,11 +111,7 @@ impl App {
                 QueueAction::Replace => "Replace queue with",
                 QueueAction::PlayNext => "Insert",
             };
-            self.transient_secs(
-                format!("{verb} {n} tracks? (y/n)"),
-                self.confirm_timeout_secs,
-                false,
-            );
+            self.show_question(format!("{verb} {n} tracks? (y/n)"));
             return;
         }
         self.send_resolve_playlist(key, confirm, action, start, count);
