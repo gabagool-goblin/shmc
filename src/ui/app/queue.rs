@@ -46,7 +46,7 @@ impl App {
             },
             QueueOutcome::Streaming { tracks, confirm, load_id, total } => {
                 let n = tracks.len();
-                if self.replace_queue_and_play(tracks, confirm) {
+                if self.start_queue(tracks, confirm, total) {
                     if let Some(l) = self.playlist_load.as_mut().filter(|l| l.id == load_id) {
                         l.landed = true;
                         l.landed_epoch = self.status_epoch;
@@ -218,6 +218,11 @@ impl App {
     }
 
     pub fn replace_queue_and_play(&mut self, tracks: Vec<Track>, confirm: Confirm) -> bool {
+        self.start_queue(tracks, confirm, 0)
+    }
+
+    /// `total` is the count to announce when more tracks are still to come.
+    fn start_queue(&mut self, tracks: Vec<Track>, confirm: Confirm, total: usize) -> bool {
         let (mut playable, _) = self.playable(tracks);
         let n = playable.len();
         if n == 0 {
@@ -245,7 +250,7 @@ impl App {
         self.reset_queue_view();
         self.fetch_art_for_current();
         self.fetch_audio_for_current();
-        self.transient(confirm.playing(n));
+        self.transient(confirm.playing(total.max(n)));
         self.follow_queue();
         true
     }

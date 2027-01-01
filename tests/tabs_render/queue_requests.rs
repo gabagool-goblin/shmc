@@ -226,6 +226,7 @@ async fn streamed_playlist_plays_at_once_and_grows() {
     assert_eq!(app.queue.items.len(), 200);
     assert_eq!(app.current, Some(0));
     assert!(!app.stopped, "playback starts with the first page");
+    assert!(app.status.contains("(5,000 tracks)"), "{}", app.status);
 
     app.handle_msg(page(seq, 200..230, false));
     assert!(app.status.contains("230 / 5,000"), "{}", app.status);
