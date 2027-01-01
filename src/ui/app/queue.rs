@@ -48,6 +48,7 @@ impl App {
                 if self.replace_queue_and_play(tracks, confirm) {
                     if let Some(l) = self.playlist_load.as_mut().filter(|l| l.id == load_id) {
                         l.landed = true;
+                        l.landed_epoch = self.status_epoch;
                         l.loaded = n;
                         l.total = total.max(n);
                     }
@@ -167,13 +168,14 @@ impl App {
         l.total = l.total.max(l.loaded);
         let progress = l.progress();
         let on_screen = l.status_epoch == self.status_epoch;
+        let landing = l.landed_epoch == self.status_epoch;
         self.append_playable(tracks);
         if last {
             self.playlist_load = None;
             if on_screen {
                 self.dismiss_status();
             }
-        } else if self.status.is_empty() || !self.status_error {
+        } else if on_screen || landing || self.status.is_empty() {
             self.loading_message(format!("loading playlist {progress}"));
         }
     }
