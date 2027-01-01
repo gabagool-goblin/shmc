@@ -2,7 +2,7 @@ use crate::config::{KeyTable, UiConfig};
 use crate::playback::{MpvCmd, MpvHandle};
 use crate::plex::{Album, Artist, AudioInfo, ReleaseType, SearchHit, Track};
 use crate::ui::keymap::Keymap;
-use crate::ui::playlist_load::PlaylistLoad;
+use crate::ui::playlist_load::{group, PlaylistLoad};
 use crate::ui::queue_seq::QueueSeq;
 use crate::ui::scroll::ScrollStore;
 use image::DynamicImage;
@@ -141,25 +141,31 @@ pub enum Confirm {
     },
 }
 
+fn track_count(n: usize) -> String {
+    format!("{} track{}", group(n), playlist_edit::plural(n))
+}
+
 impl Confirm {
     pub fn added(&self, n: usize) -> String {
+        let tracks = track_count(n);
         match self {
             Confirm::Track { title } => format!("Added: {title}"),
-            Confirm::Tracks => format!("Added {n} tracks"),
-            Confirm::Album { name } => format!("Added album: {name} ({n} tracks)"),
-            Confirm::Artist { name } => format!("Added artist: {name} ({n} tracks)"),
-            Confirm::Playlist { name } => format!("Added playlist: {name} ({n} tracks)"),
-            Confirm::FromList { name } => format!("Added {n} tracks from {name}"),
+            Confirm::Tracks => format!("Added {tracks}"),
+            Confirm::Album { name } => format!("Added album: {name} ({tracks})"),
+            Confirm::Artist { name } => format!("Added artist: {name} ({tracks})"),
+            Confirm::Playlist { name } => format!("Added playlist: {name} ({tracks})"),
+            Confirm::FromList { name } => format!("Added {tracks} from {name}"),
         }
     }
     pub fn playing(&self, n: usize) -> String {
+        let tracks = track_count(n);
         match self {
             Confirm::Track { title } => format!("Playing: {title}"),
-            Confirm::Tracks => format!("Playing {n} tracks"),
-            Confirm::Album { name } => format!("Playing album: {name} ({n} tracks)"),
-            Confirm::Artist { name } => format!("Playing artist: {name} ({n} tracks)"),
-            Confirm::Playlist { name } => format!("Playing playlist: {name} ({n} tracks)"),
-            Confirm::FromList { name } => format!("Playing {n} tracks from {name}"),
+            Confirm::Tracks => format!("Playing {tracks}"),
+            Confirm::Album { name } => format!("Playing album: {name} ({tracks})"),
+            Confirm::Artist { name } => format!("Playing artist: {name} ({tracks})"),
+            Confirm::Playlist { name } => format!("Playing playlist: {name} ({tracks})"),
+            Confirm::FromList { name } => format!("Playing {tracks} from {name}"),
         }
     }
 }

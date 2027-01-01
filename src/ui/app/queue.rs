@@ -1,5 +1,6 @@
 use super::{
-    App, Confirm, ListRef, PendingClear, QueueAction, ShuffleSnapshot, Tab, Visual, MAX_UNDO,
+    track_count, App, Confirm, ListRef, PendingClear, QueueAction, ShuffleSnapshot, Tab, Visual,
+    MAX_UNDO,
 };
 use crate::playback::{LoadItem, MpvCmd};
 use crate::plex::{AudioInfo, Track};
@@ -288,7 +289,7 @@ impl App {
                 self.select_queue_row(index);
             }
         }
-        self.transient(format!("queued next: {n} track{}", if n == 1 { "" } else { "s" }));
+        self.transient(format!("queued next: {}", track_count(n)));
     }
 
     /// A selection with the new tracks inside it ends, or `d` would remove them too.
@@ -740,9 +741,9 @@ impl App {
             .keymap
             .first_key(KeyCtx::Queue, &Act::ClearQueue)
             .unwrap_or_else(|| ":clear".into());
+        let size = track_count(self.queue.items.len());
         format!(
-            "clear the queue ({} tracks)? press y, or {key} again after 2 seconds · any other key cancels",
-            self.queue.items.len()
+            "clear the queue ({size})? press y, or {key} again after 2 seconds · any other key cancels"
         )
     }
 
