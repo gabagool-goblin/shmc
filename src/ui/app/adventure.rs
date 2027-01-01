@@ -141,6 +141,9 @@ impl App {
     }
 
     pub(super) fn adventure_progress(&mut self, key: &str, leg: usize, legs: usize) {
+        if self.question_asked() {
+            return;
+        }
         let pending = self.search.list_request.as_ref();
         if pending.is_some_and(|r| r.kind == ListKind::Adventure && r.key == key) {
             self.transient(format!("building path {leg}/{legs}…"));

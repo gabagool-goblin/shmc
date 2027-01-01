@@ -42,6 +42,10 @@ impl App {
         }
     }
 
+    pub(super) fn update_notice_on_screen(&self) -> bool {
+        self.update_notice.as_ref().is_some_and(|n| n.showing == Some(self.status_epoch))
+    }
+
     fn show_update_notice(&mut self) {
         let Some(text) = self.update_notice.as_ref().map(|n| n.text.clone()) else { return };
         self.transient_secs(text, SHOWN_SECS, false);
