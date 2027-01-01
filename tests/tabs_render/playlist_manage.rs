@@ -81,6 +81,35 @@ async fn another_message_does_not_hide_the_delete_question() {
 }
 
 #[tokio::test]
+async fn a_rename_that_lands_under_the_delete_question_changes_its_name() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 3);
+    run_cmd(&mut app, "delete");
+    app.handle_msg(renamed_reply("p1", "Night Trip", Change::Done));
+    assert!(app.status.starts_with("delete playlist \"Night Trip\""), "{}", app.status);
+    app.handle_msg(key('y'));
+    let sent = edits(&mut plex);
+    assert!(matches!(&sent[..], [PlaylistEdit::Delete { name, .. }] if name == "Night Trip"));
+}
+
+#[tokio::test]
+async fn an_answer_names_the_playlist_as_the_question_last_showed_it() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 3);
+    run_cmd(&mut app, "delete");
+    let shown = app.playlists.list.items.iter().find(|p| p.rating_key == "p1").unwrap();
+    let shown = shown.title.clone();
+    app.handle_msg(Msg::Error("boom".into()));
+    let epoch = app.playlists.list_epoch;
+    let list = vec![listed_playlist("p1", "Keep", 3)];
+    app.handle_msg(Msg::PlaylistsLoaded { epoch, result: Ok(list) });
+    assert_eq!(app.status, "boom");
+    app.handle_msg(key('y'));
+    let sent = edits(&mut plex);
+    assert!(matches!(&sent[..], [PlaylistEdit::Delete { name, .. }] if *name == shown), "{sent:?}");
+}
+
+#[tokio::test]
 async fn a_command_begun_before_the_list_loaded_says_why_nothing_happened() {
     let (mut app, mut plex) = writable_app().await;
     app.tab = Tab::Playlists;

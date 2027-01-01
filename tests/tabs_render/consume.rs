@@ -209,3 +209,17 @@ async fn a_position_after_the_consume_guard_expires_is_followed() {
     app.handle_msg(playlist_pos(1));
     assert_eq!(app.current, Some(1));
 }
+
+#[tokio::test]
+async fn the_clear_question_says_when_consume_empties_the_queue() {
+    let mut app = new_app().await;
+    app.tab = Tab::Queue;
+    app.queue.items = vec![track(0)];
+    app.current = Some(0);
+    app.stopped = false;
+    app.consume = true;
+    app.handle_msg(key('D'));
+    assert!(app.status.contains("(1 track)"), "{}", app.status);
+    app.handle_msg(end_file_eof());
+    assert!(app.status.contains("(now empty)"), "{}", app.status);
+}

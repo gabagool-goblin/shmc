@@ -5,6 +5,14 @@ use super::playlist_edit::{plural, Ask};
 use super::{App, ListRef, PlaylistsCol};
 use crate::plex::playlist_edit::{Change, PlaylistEdit};
 
+fn delete_question(name: &str, count: Option<u32>) -> String {
+    let size = match count {
+        Some(n) => format!(" ({n} track{})", plural(n as usize)),
+        None => String::new(),
+    };
+    format!("delete playlist \"{name}\"{size}? y deletes · any other key cancels")
+}
+
 impl App {
     fn playlist_named(&mut self, target: CommandTarget, command: &str) -> Option<PlaylistTarget> {
         let Some(mut playlist) = target.playlist else {
@@ -54,15 +62,18 @@ impl App {
             return;
         }
         let Some(target) = self.playlist_named(target, "delete") else { return };
-        let size = match target.count {
-            Some(n) => format!(" ({n} track{})", plural(n as usize)),
-            None => String::new(),
-        };
-        let question = format!(
-            "delete playlist \"{}\"{size}? y deletes · any other key cancels",
-            target.title
-        );
+        let question = delete_question(&target.title, target.count);
         self.ask(Ask::Delete { id: target.id, name: target.title }, question);
+    }
+
+    /// Follows a rename, as `check_name` refuses an answer that names the old title.
+    pub(super) fn open_delete_question(&mut self) -> Option<String> {
+        let Ask::Delete { id, name } = &mut self.playlist_edit.question.as_mut()?.ask else {
+            return None;
+        };
+        let p = self.playlists.list.items.iter().find(|p| p.rating_key == *id)?;
+        name.clone_from(&p.title);
+        Some(delete_question(&p.title, p.item_count))
     }
 
     pub(super) fn send_delete(&mut self, id: String, name: String) {
