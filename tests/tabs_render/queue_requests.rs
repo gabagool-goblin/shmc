@@ -41,6 +41,22 @@ async fn later_replace_wins_when_replies_reversed() {
 }
 
 #[tokio::test]
+async fn one_track_is_announced_as_one() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    for (press, action) in [(enter(), QueueAction::Replace), (key('a'), QueueAction::Append)] {
+        on_playlist(&mut app, 0);
+        app.handle_msg(press);
+        let seq = resolve_seqs(&mut plex)[0];
+        app.handle_msg(tracks_reply(seq, 0..1, action));
+        assert!(
+            app.status.contains("1 track") && !app.status.contains("1 tracks"),
+            "{}",
+            app.status
+        );
+    }
+}
+
+#[tokio::test]
 async fn appends_apply_in_request_order() {
     let (mut app, mut plex) = new_app_with_plex().await;
     on_playlist(&mut app, 0);
