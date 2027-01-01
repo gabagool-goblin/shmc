@@ -173,7 +173,6 @@ impl App {
         self.picker_mut(|p| p.cursor = first);
     }
 
-    /// The highlighted playlist's key, so a list reload can keep the cursor on it.
     pub(super) fn picked_playlist(&self) -> Option<String> {
         let p = self.playlist_edit.picker.as_ref().filter(|p| !p.naming && p.cursor > 0)?;
         let (matches, _) = self.picker_matches(&p.text);
@@ -222,6 +221,7 @@ impl App {
             return;
         }
         if let Some(p) = self.playlist_edit.picker.take() {
+            self.visual = None;
             act(self, p.keys);
         }
     }

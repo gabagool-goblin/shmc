@@ -135,6 +135,25 @@ async fn a_refused_add_keeps_the_selection() {
 }
 
 #[tokio::test]
+async fn a_cancelled_add_keeps_the_selection() {
+    let (mut app, mut plex) = writable_app().await;
+    with_playlists(&mut app);
+    queue_with_cursor(&mut app, 3, 0);
+    keys(&mut app, "vj");
+    run_cmd(&mut app, "add");
+    app.handle_msg(key_code(KeyCode::Esc));
+    assert_eq!(app.visual_range(), Some((0, 1)), "the picker");
+    run_cmd(&mut app, "add Brand New");
+    app.handle_msg(key('n'));
+    assert_eq!(app.visual_range(), Some((0, 1)), "the question");
+    assert!(sent(&mut plex).is_empty());
+
+    run_cmd(&mut app, "add Brand New");
+    app.handle_msg(key('y'));
+    assert!(app.visual.is_none());
+}
+
+#[tokio::test]
 async fn add_by_unknown_name_creates_it_after_y() {
     let (mut app, mut plex) = writable_app().await;
     with_playlists(&mut app);
