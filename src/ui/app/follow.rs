@@ -84,12 +84,20 @@ impl App {
         if left.is_zero() {
             return;
         }
+        self.transient_for(self.follow_paused_text(), left, false);
+        self.queue_follow.notice = Some(PausedNotice { epoch: self.status_epoch, first_shown });
+    }
+
+    pub(super) fn follow_paused_text(&self) -> String {
         let key = self
             .keymap
             .first_key(KeyCtx::Queue, &Act::JumpToPlaying)
             .unwrap_or_else(|| ":playing".into());
-        self.transient_for(format!("queue follow: paused ({key} to resume)"), left, false);
-        self.queue_follow.notice = Some(PausedNotice { epoch: self.status_epoch, first_shown });
+        if self.queue.filter.is_active() {
+            format!("queue follow: paused (clear the filter, then {key})")
+        } else {
+            format!("queue follow: paused ({key} to resume)")
+        }
     }
 
     /// Before a key clears the line: only a notice still on it can be put back by that key.

@@ -26,6 +26,7 @@ All notable changes to shmc are documented here. The format follows
 - Typing in a `/` filter in the Browser or Playlists goes on when a reload finds that the open artist, album or playlist is gone.
 - `:rename`, `:delete` and `:add` act on what was highlighted when you pressed `:`. A list that reloaded or a track that changed while you typed could make them act on another playlist or track.
 - A `v` selection stays when `:add` is cancelled or cannot go ahead, such as while another playlist change is running.
+- In a filtered Queue, `o` says that following stays paused; it used to say it was on.
 - mpv quits when shmc is killed outright, by `kill -9` or when memory runs out; it used to keep playing with no player to stop it.
 - mpv's own log can no longer reach the cache folder with the Plex token in it when shmc cannot read the log pipe.
 

@@ -216,7 +216,7 @@ pub const BINDINGS: &[Binding] = &[
     Binding { ctx: KeyCtx::Queue, keys: &["w"], act: Act::AddStop, desc: "add to a Sonic Adventure" },
     Binding { ctx: KeyCtx::Queue, keys: &["W"], act: Act::BuildAdventure, desc: "build the Sonic Adventure" },
     Binding { ctx: KeyCtx::Queue, keys: &["Esc"], act: Act::Back, desc: "clear the Sonic Adventure stops" },
-    Binding { ctx: KeyCtx::Queue, keys: &["o"], act: Act::JumpToPlaying, desc: "jump to the playing track and resume follow" },
+    Binding { ctx: KeyCtx::Queue, keys: &["o"], act: Act::JumpToPlaying, desc: "jump to the playing track; resume follow if unfiltered" },
     Binding { ctx: KeyCtx::Queue, keys: &["J"], act: Act::MoveQueueDown, desc: "move track down" },
     Binding { ctx: KeyCtx::Queue, keys: &["K"], act: Act::MoveQueueUp, desc: "move track up" },
     Binding { ctx: KeyCtx::Queue, keys: &["/"], act: Act::StartFilter, desc: "filter queue" },
