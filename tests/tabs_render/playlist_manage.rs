@@ -64,6 +64,23 @@ async fn delete_names_the_playlist_as_a_rename_left_it_while_typing() {
 }
 
 #[tokio::test]
+async fn another_message_does_not_hide_the_delete_question() {
+    let (mut app, mut plex) = writable_app().await;
+    open_playlist(&mut app, false, 3);
+    run_cmd(&mut app, "delete");
+    let question = app.status.clone();
+    app.handle_msg(Msg::PlaylistSaved(shmc::plex::SaveOutcome::Saved {
+        name: "Late".into(),
+        count: 2,
+        repeats_skipped: 0,
+    }));
+    assert_eq!(app.status, question);
+    app.handle_msg(key('n'));
+    assert_eq!(app.status, "cancelled");
+    assert!(edits(&mut plex).is_empty());
+}
+
+#[tokio::test]
 async fn a_command_begun_before_the_list_loaded_says_why_nothing_happened() {
     let (mut app, mut plex) = writable_app().await;
     app.tab = Tab::Playlists;

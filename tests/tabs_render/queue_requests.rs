@@ -261,6 +261,25 @@ async fn a_playlist_load_leaves_an_error_on_screen() {
 }
 
 #[tokio::test]
+async fn the_clear_question_outlasts_a_playlist_that_lands() {
+    for (answer, left) in [('d', 260), ('y', 0)] {
+        let (mut app, mut plex) = new_app_with_plex().await;
+        app.queue.items = (0..3).map(track).collect();
+        let (seq, _) = start_load(&mut app, &mut plex);
+        app.tab = Tab::Queue;
+        app.handle_msg(key('D'));
+        assert!(app.status.contains("clear the queue (3 tracks)?"), "{}", app.status);
+        land_head(&mut app, seq);
+        assert!(app.status.contains("clear the queue (200 tracks)?"), "{}", app.status);
+        app.handle_msg(page(seq, 200..230, false));
+        app.handle_msg(page(seq, 230..260, true));
+        assert!(app.status.contains("clear the queue (260 tracks)?"), "{}", app.status);
+        app.handle_msg(key(answer));
+        assert_eq!(app.queue.items.len(), left, "{answer}");
+    }
+}
+
+#[tokio::test]
 async fn superseded_load_ignores_late_pages() {
     for how in ["replace", "D", ":clear"] {
         let (mut app, mut plex) = new_app_with_plex().await;
@@ -354,7 +373,7 @@ async fn remove_and_play_while_loading_keep_queue() {
     let (seq, _) = start_load(&mut app, &mut plex);
     land_head(&mut app, seq);
     app.tab = Tab::Queue;
-    app.handle_msg(key('d')); // remove t0, the playing one
+    app.handle_msg(key('d'));
     app.play_queue_index(5);
     app.handle_msg(page(seq, 200..250, false));
     app.handle_msg(page(seq, 250..260, true));

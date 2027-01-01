@@ -339,6 +339,7 @@ impl App {
         self.send_preload();
         self.follow_radio();
         self.level_around_current();
+        self.keep_question();
     }
 
     fn stale_position(&mut self, pos: usize) -> bool {
