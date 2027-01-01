@@ -22,8 +22,10 @@ pub struct PlaylistLoad {
     pub landed: bool,
     pub loaded: usize,
     pub total: usize,
-    /// The status epoch of its last message.
+    /// The status epoch of its last progress message.
     pub status_epoch: u64,
+    /// The status epoch of the first page's message, which progress replaces.
+    pub landed_epoch: u64,
 }
 
 impl PlaylistLoad {
@@ -35,6 +37,7 @@ impl PlaylistLoad {
             loaded: 0,
             total: 0,
             status_epoch: 0,
+            landed_epoch: 0,
         }
     }
 

@@ -19,7 +19,7 @@ All notable changes to shmc are documented here. The format follows
 - The message that the queue has stopped following the playing track stays for its 2 seconds while you keep moving the cursor; the second key press used to clear it.
 - The Queue keeps following when you move the cursor with nothing playing, or press `J` or `K` while they are disabled. Filtering now says that following has stopped.
 - A question, such as the one before the queue is cleared, stays on the screen until it is answered or times out, and comes back after an error. A playlist that arrived could hide it, and `y` then cleared the new queue.
-- A long playlist that is still loading no longer replaces or clears an error on the screen.
+- The progress of a loading playlist no longer replaces an error or another message on the screen.
 - Selecting with `v` in the Queue no longer takes in another track when the playing track changes.
 - Typing in the Queue's `/` filter goes on when a playlist or album arrives; the filter used to close, and the next letters ran as keys, so `d` removed a track.
 - Tracks added with `i` that arrive while you are in the Queue leave the cursor and a `v` selection on their own tracks, so `d` no longer removes a track that was just added.

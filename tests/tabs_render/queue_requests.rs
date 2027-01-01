@@ -280,6 +280,19 @@ async fn the_clear_question_outlasts_a_playlist_that_lands() {
 }
 
 #[tokio::test]
+async fn load_progress_returns_when_the_line_is_free() {
+    let (mut app, mut plex) = new_app_with_plex().await;
+    let (seq, _) = start_load(&mut app, &mut plex);
+    land_head(&mut app, seq);
+    app.transient("volume 50".into());
+    app.handle_msg(page(seq, 200..230, false));
+    assert_eq!(app.status, "volume 50");
+    app.handle_msg(key_code(KeyCode::F(12)));
+    app.handle_msg(page(seq, 230..260, false));
+    assert!(app.status.contains("260 / 5,000"), "{}", app.status);
+}
+
+#[tokio::test]
 async fn superseded_load_ignores_late_pages() {
     for how in ["replace", "D", ":clear"] {
         let (mut app, mut plex) = new_app_with_plex().await;
