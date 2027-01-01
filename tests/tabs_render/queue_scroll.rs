@@ -266,14 +266,28 @@ async fn only_a_reorder_that_happens_pauses_follow() {
 
 #[tokio::test]
 async fn closing_the_filter_line_says_that_follow_is_paused() {
-    for close in [KeyCode::Esc, KeyCode::Enter] {
+    for (close, how) in
+        [(KeyCode::Esc, "(o to resume)"), (KeyCode::Enter, "(clear the filter, then o)")]
+    {
         let mut app = new_app().await;
         followed_queue(&mut app, Some(0));
         keys(&mut app, "/7");
         app.handle_msg(key_code(close));
         let screen = render(&mut app, 120, 40);
-        assert!(screen.contains("queue follow: paused (o to resume)"), "{close:?}: {screen}");
+        assert!(screen.contains(&format!("queue follow: paused {how}")), "{close:?}: {screen}");
     }
+}
+
+#[tokio::test]
+async fn o_in_a_filtered_queue_says_that_follow_stays_paused() {
+    let mut app = new_app().await;
+    followed_queue(&mut app, Some(7));
+    filter_queue(&mut app, "7");
+    keys(&mut app, "jo");
+    assert_eq!(app.status, "queue follow: paused (clear the filter, then o)");
+    assert_eq!(app.queue.state.selected(), Some(0), "the playing track's row");
+    app.handle_msg(playlist_pos(17));
+    assert_eq!(app.queue.state.selected(), Some(0));
 }
 
 #[tokio::test]

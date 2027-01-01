@@ -552,7 +552,12 @@ impl App {
                 self.queue.state.select(Some(p));
                 if self.ui.auto_follow {
                     self.scroll.pin_top(ScrollId::Queue);
-                    self.transient("queue follow: on".into());
+                    let filtered = self.queue.filter.is_active();
+                    self.transient(if filtered {
+                        self.follow_paused_text()
+                    } else {
+                        "queue follow: on".into()
+                    });
                 } else {
                     self.scroll.pin_top_once(ScrollId::Queue);
                     self.transient("queue follow: off".into());
